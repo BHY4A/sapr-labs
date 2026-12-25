@@ -22,13 +22,16 @@ ${noFigs ? '' : 'save_figs = true;   % true — сохранять рисунк�
   const savePng = `
 %% Сохранение рисунков в PNG (папка figures)
 if save_figs
-    if ~exist('figures', 'dir'), mkdir('figures'); end
+    d = fileparts(mfilename('fullpath'));   % папка этого скрипта
+    if isempty(d), d = pwd; end             % запуск через Run Section
+    figdir = fullfile(d, 'figures');
+    if ~isfolder(figdir), mkdir(figdir); end
     fl = findobj(0, 'Type', 'figure'); [~, ix] = sort([fl.Number]); fl = fl(ix);
     scr = mfilename; if isempty(scr), scr = 'lr'; end
     for k = 1:numel(fl)
         tk = regexp(get(fl(k), 'Name'), 'Рис\\. (\\d+)\\.(\\d+)', 'tokens', 'once');
         if isempty(tk), nm = sprintf('%s_fig%d', scr, k); else, nm = sprintf('%s_Ris_%s_%s', scr, tk{1}, tk{2}); end
-        f = fullfile('figures', [nm '.png']);
+        f = fullfile(figdir, [nm '.png']);
         drawnow;
         try
             exportgraphics(fl(k), f, 'Resolution', 200);   % R2020a и новее
@@ -233,7 +236,7 @@ fprintf('Ωуст (без нагрузки) = %.4g рад/с, после наб�
   };
   Model.prototype.ln = function (src, dst) { this.l.push([src, dst]); return this; };
   Model.prototype.code = function () {
-    let s = `mdl = '${this.name}';
+    let s = `mdl = '${this.name}_sim';   % имя модели не должно совпадать с именем скрипта
 if bdIsLoaded(mdl), close_system(mdl, 0); end
 if exist([mdl '.slx'], 'file'), delete([mdl '.slx']); end
 new_system(mdl); open_system(mdl);

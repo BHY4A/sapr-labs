@@ -296,7 +296,7 @@
       return { la: 'С комментариями', a: pre(src), lb: 'Без комментариев', b: pre(G.strip(src)), b_on: !!S.T.codeNoCm };
     },
     watermark() {
-      const fig = w => `<div class="ex-paper fig"><svg viewBox="0 0 300 110" preserveAspectRatio="none"><path d="M30 8V100H295" fill="none" stroke="#7d8996"/><path d="M30 100 L48 35 Q62 4 80 22 T120 30 T170 27 L295 27" fill="none" stroke="#0072BD" stroke-width="2"/></svg>${w ? '<div class="ex-wm"><b>Замените рисунком из MATLAB</b><span>Что вставить: переходная характеристика контура скорости.</span><span>Откуда: модель LR3_model.slx — Scope «Omega».</span></div>' : ''}<p class="cap">Рисунок 3.2 — Переходная характеристика</p></div>`;
+      const fig = w => `<div class="ex-paper fig"><svg viewBox="0 0 300 110" preserveAspectRatio="none"><path d="M30 8V100H295" fill="none" stroke="#7d8996"/><path d="M30 100 L48 35 Q62 4 80 22 T120 30 T170 27 L295 27" fill="none" stroke="#0072BD" stroke-width="2"/></svg>${w ? '<div class="ex-wm"><b>Замените рисунком из MATLAB</b><span>Что вставить: переходная характеристика контура скорости.</span><span>Откуда: модель LR3_model_sim.slx — Scope «Omega».</span></div>' : ''}<p class="cap">Рисунок 3.2 — Переходная характеристика</p></div>`;
       return { la: 'Без подложки', a: fig(false), lb: 'С подложкой', b: fig(true), b_on: !!S.T.watermark };
     },
     readable() {
@@ -947,7 +947,7 @@
     const f = (path, desc, gen, lang) => ({ path, desc, gen: () => mcode(gen(), lang), lang: lang || 'matlab' });
     switch (tab) {
       case 'lr1': return [f('LR1/lr1_raschet.m', 'Расчёт двигателя, ТП, тахогенератора и ВТ (вывод в Command Window)', () => G.lr1(R))];
-      case 'lr2': return [f('LR2/lr2_raschet.m', 'Ошибки по формулам (2.1)–(2.2), Ω(t) средствами Control System Toolbox', () => G.lr2(R)), f('LR2/lr2_model.m', 'Строит и запускает модель Simulink рис. 2.1 (lr2_model.slx), выводит значения Display', () => G.lr2model(R))];
+      case 'lr2': return [f('LR2/lr2_raschet.m', 'Ошибки по формулам (2.1)–(2.2), Ω(t) средствами Control System Toolbox', () => G.lr2(R)), f('LR2/lr2_model.m', 'Строит и запускает модель Simulink рис. 2.1 (lr2_model_sim.slx), выводит значения Display', () => G.lr2model(R))];
       case 'lr3': return [f('LR3/lr3_raschet.m', 'Регулятор скорости, ЛЧХ sys5 с запасами, переходные процессы, RC-элементы', () => G.lr3(R)), f('LR3/lr3_model.m', 'Модель Simulink рис. 3.10: Ω(t) по заданию и по моменту', () => G.lr3model(R))];
       case 'lr4': return [f('LR4/lr4_raschet.m', 'bilinear, tf2ss, ЛПЧХ и АФЧХ (c2d + d2c tustin), реакция регулятора', () => G.lr4(R)), f('LR4/lr4_model.m', 'Модель Simulink рис. 4.7 с блоком Discrete State-Space', () => G.lr4model(R)), f('LR4/PLC_PRG.st', 'Программа цифрового регулятора скорости для CoDeSys (ПЛК154)', () => R.lr4.st4, 'st')];
       case 'lr5': return [f('LR5/lr5_raschet.m', 'Желаемые ЛАЧХ, Wрп = Wж/Wн, аппроксимация, проверка (ν = 2 и ν = 1)', () => G.lr5(R)), f('LR5/lr5_model_pid.m', 'Модель Simulink рис. 5.5 (ПИД-РП): 3 опыта — шаг, εmax·t²/2, момент', () => G.lr5model(R, 'pid')), f('LR5/lr5_model_id.m', 'Модель Simulink рис. 5.10 (интегро-дифференцирующий РП)', () => G.lr5model(R, 'id'))];
@@ -959,11 +959,11 @@
   const FILEMETA = {
     'lr1_raschet.m': { result: 'Параметры двигателя, ТП, тахогенератора и ВТ — в Command Window; сверьте с расчётом выше.' },
     'lr2_raschet.m': { figs: ['lr2_w', 'lr2_e'], result: 'Ошибки Δu и Ω(t) по формулам и средствами Control System Toolbox.' },
-    'lr2_model.m': { figs: ['lr2_w', 'lr2_e'], result: 'Модель lr2_model.slx; значения блока Display — в Command Window.' },
+    'lr2_model.m': { figs: ['lr2_w', 'lr2_e'], result: 'Модель lr2_model_sim.slx; значения блока Display — в Command Window.' },
     'lr3_raschet.m': { figs: ['lr3_bode', 'lr3_step', 'lr3_dist'], result: 'Регулятор скорости, запасы устойчивости, переходные процессы, RC-элементы.' },
-    'lr3_model.m': { figs: ['lr3_step', 'lr3_dist'], result: 'Модель lr3_model.slx: Ω(t) по заданию и по моменту, σ и tн — в Command Window.' },
+    'lr3_model.m': { figs: ['lr3_step', 'lr3_dist'], result: 'Модель lr3_model_sim.slx: Ω(t) по заданию и по моменту, σ и tн — в Command Window.' },
     'lr4_raschet.m': { figs: ['lr4_reg', 'lr4_bode', 'lr4_nyq'], result: 'Цифровой регулятор, ЛПЧХ и АФЧХ, запасы устойчивости.' },
-    'lr4_model.m': { figs: ['lr4_step', 'lr4_dist'], result: 'Модель lr4_model.slx с блоком Discrete State-Space.' },
+    'lr4_model.m': { figs: ['lr4_step', 'lr4_dist'], result: 'Модель lr4_model_sim.slx с блоком Discrete State-Space.' },
     'PLC_PRG.st': { run: 'вставить в PLC_PRG проекта CoDeSys', result: 'Рабочая программа цифрового регулятора скорости для ПЛК154.' },
     'lr5_raschet.m': { figs: ['lr5_zh', 'lr5_bode_pid', 'lr5_step_pid', 'lr5_err_pid', 'lr5_bode_id', 'lr5_step_id', 'lr5_err_id'], result: 'Желаемые ЛАЧХ, регуляторы положения и их проверка для ν = 2 и ν = 1.' },
     'lr5_model_pid.m': { figs: ['lr5_step_pid', 'lr5_err_pid', 'lr5_mc_pid'], result: 'Модель рис. 5.5: три опыта — шаг, εmax·t²/2, момент.' },
@@ -1047,7 +1047,7 @@
           rows.push(`<tr>${pi === 0 ? `<td rowspan="${ps.length}"><b>${esc(b.nm)}</b>${b.nm.replace(/\d+$/, '') !== BTYPE[type] ? `<span>${BTYPE[type]}</span>` : ''}</td>` : ''}<td>${PNAME[k]}</td><td><div class="sv"><code>${esc(val)}</code><button class="calc-btn" data-sh="${id}" title="Копировать" aria-label="Копировать значение">${ICON_COPY}</button></div></td></tr>`);
         });
       }
-      return `<details class="adv sh"><summary>${esc(x.file)}.slx${ms.length > 1 ? ' — ' + (x.file.endsWith('_pid') ? 'ν = 2, ПИД-регулятор положения' : 'ν = 1, интегро-дифференцирующий регулятор') : ''}</summary><div class="in"><div class="tbl sh-tbl"><table><thead><tr><th>Блок</th><th>Параметр</th><th>Значение</th></tr></thead><tbody>${rows.join('')}</tbody></table></div></div></details>`;
+      return `<details class="adv sh"><summary>${esc(x.file)}_sim.slx${ms.length > 1 ? ' — ' + (x.file.endsWith('_pid') ? 'ν = 2, ПИД-регулятор положения' : 'ν = 1, интегро-дифференцирующий регулятор') : ''}</summary><div class="in"><div class="tbl sh-tbl"><table><thead><tr><th>Блок</th><th>Параметр</th><th>Значение</th></tr></thead><tbody>${rows.join('')}</tbody></table></div></div></details>`;
     }).join('');
     const P = S.P, f = fnum;
     const posNote = `Значения даны для ступенчатого задания α<sub>з</sub> = 1 рад. Для ошибки по заданию: Step → 0, ν = 2 — наклон Ramp1 = ε<sub>max</sub>/2, ν = 1 — наклон Ramp = Ω<sub>max</sub>. Для моментной ошибки: ν = 2 — наклон Ramp3 = M<sub>c0</sub>/2, ν = 1 — наклон Ramp1 = M<sub>c0</sub>.`;
@@ -1269,15 +1269,15 @@
   }
   function figSource(id) {
     const M = {
-      d_lr2: 'модель lr2_model.slx — её строит скрипт lr2_model.m (папка LR2); снимок окна модели Simulink',
-      d_lr3: 'модель lr3_model.slx — её строит скрипт lr3_model.m (папка LR3); снимок окна модели Simulink',
-      d_lr4: 'модель lr4_model.slx — её строит скрипт lr4_model.m (папка LR4); снимок окна модели Simulink',
-      d_lr5_pid: 'модель lr5_model_pid.slx — скрипт lr5_model_pid.m (папка LR5); снимок окна модели Simulink',
-      d_lr5_id: 'модель lr5_model_id.slx — скрипт lr5_model_id.m (папка LR5); снимок окна модели Simulink',
-      d_lr6_pid: 'модель lr6_model_pid.slx — скрипт lr6_model_pid.m (папка LR6); снимок окна модели Simulink',
-      d_lr6_id: 'модель lr6_model_id.slx — скрипт lr6_model_id.m (папка LR6); снимок окна модели Simulink',
-      lr2_w: 'скрипт lr2_model.m → окно figure «ЛР2: Ω(t)» (или блок Scope модели lr2_model.slx)',
-      lr2_e: 'модель lr2_model.slx → сигнал рассогласования (блоки Display; переменная e_lr2 — plot(e_lr2.time, e_lr2.signals.values))',
+      d_lr2: 'модель lr2_model_sim.slx — её строит скрипт lr2_model.m (папка LR2); снимок окна модели Simulink',
+      d_lr3: 'модель lr3_model_sim.slx — её строит скрипт lr3_model.m (папка LR3); снимок окна модели Simulink',
+      d_lr4: 'модель lr4_model_sim.slx — её строит скрипт lr4_model.m (папка LR4); снимок окна модели Simulink',
+      d_lr5_pid: 'модель lr5_model_pid_sim.slx — скрипт lr5_model_pid.m (папка LR5); снимок окна модели Simulink',
+      d_lr5_id: 'модель lr5_model_id_sim.slx — скрипт lr5_model_id.m (папка LR5); снимок окна модели Simulink',
+      d_lr6_pid: 'модель lr6_model_pid_sim.slx — скрипт lr6_model_pid.m (папка LR6); снимок окна модели Simulink',
+      d_lr6_id: 'модель lr6_model_id_sim.slx — скрипт lr6_model_id.m (папка LR6); снимок окна модели Simulink',
+      lr2_w: 'скрипт lr2_model.m → окно figure «ЛР2: Ω(t)» (или блок Scope модели lr2_model_sim.slx)',
+      lr2_e: 'модель lr2_model_sim.slx → сигнал рассогласования (блоки Display; переменная e_lr2 — plot(e_lr2.time, e_lr2.signals.values))',
       lr3_bode: 'скрипт lr3_raschet.m → окно figure «ЛР3: ЛЧХ» (margin(sys5))',
       lr3_step: 'скрипт lr3_model.m → окно figure «ЛР3: рис. 3.11» (Step = Uз, Step1 = 0)',
       lr3_dist: 'скрипт lr3_model.m → окно figure «ЛР3: рис. 3.12» (Step = 0, Step1 = −Mc0)',
