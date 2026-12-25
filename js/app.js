@@ -785,13 +785,25 @@
   function drawForbidden(el, opts) {
     const R = S.R, P = S.P, l5 = R.lr5;
     const KWp = P.W * 60 / P.dAW, Kep = P.E * 60 / P.dAE;
-    const w = NC.logspace(-2, 3, 400);
-    const bound = w.map(x => Math.min(20 * Math.log10(KWp / x), 20 * Math.log10(Kep / (x * x))));
-    const ymin = -60;
-    const zone = { x: w.concat(w.slice().reverse()), y: bound.concat(w.map(() => ymin)) };
-    const wk = Kep / KWp, Lk = 20 * Math.log10(KWp / wk);
-    const c2 = NC.bodeData(x => NC.freq(l5.Wzh2, x), w), c1 = NC.bodeData(x => NC.freq(l5.Wzh1, x), w);
-    CH.forbidden(el || $('#p-lr5_zh'), { zone, Ak: [wk, Lk], curves: [{ w, mag: c2.mag, name: 'Wж(s), ν = 2' }, { w, mag: c1.mag, name: 'Wж(s), ν = 1', dash: 'dash' }], yr: [ymin, Math.max(...c2.mag.slice(0, 5), 80) + 5] }, opts);
+    const { Ke, KW, Ta, Tb, T1zh1 } = l5;
+    const wk = Kep / KWp, Lk = 20 * Math.log10(KWp / wk), w0 = Math.sqrt(Kep), wc = Ke * Ta;
+    const mx = x => Math.max(1, x), db = x => 20 * Math.log10(x);
+    const L2 = x => db(Ke * mx(x * Ta) / (x * x * mx(x * Tb)));
+    const L1 = x => db(KW * mx(x * Ta) / (x * mx(x * T1zh1) * mx(x * Tb)));
+    const bound = x => db(Math.min(KWp / x, Kep / (x * x)));
+    const wlo = Math.min(wk, 1 / T1zh1) / 10, whi = Math.max(KWp, 1 / Tb) * 3;
+    const grid = extra => NC.logspace(Math.log10(wlo), Math.log10(whi), 200).concat(extra).sort((a, b) => a - b);
+    const w2 = grid([1 / Ta, 1 / Tb]), w1 = grid([1 / T1zh1, 1 / Ta, 1 / Tb]), wb = grid([wk]).filter(x => bound(x) > -30);
+    const pts = [
+      { w: wk, L: Lk, text: 'Aк', ax: 14, ay: 18 },
+      { w: 1 / T1zh1, L: L1(1 / T1zh1), text: 'ω1', ax: -18, ay: 22 },
+      { w: 1 / Ta, L: L2(1 / Ta), text: 'ω2', ax: 16, ay: -20 },
+      { w: 1 / Tb, L: L2(1 / Tb), text: 'ω3', ax: 16, ay: -20 },
+      { w: wc, L: 0, text: 'ωс', ax: 14, ay: -20 },
+      { w: w0, L: 0, text: 'ω0', ax: -16, ay: 22 },
+      { w: KWp, L: 0, text: 'KΩ', ax: 0, ay: -24 }
+    ];
+    CH.forbidden(el || $('#p-lr5_zh'), { bound: { w: wb, mag: wb.map(bound) }, curves: [{ w: w2, mag: w2.map(L2), name: 'Lж(ω), ν = 2' }, { w: w1, mag: w1.map(L1), name: 'Lж(ω), ν = 1', dash: 'dash' }], pts, wk, Lk, KWp, wlo, yr: [-40, Math.max(L2(wlo), L1(wlo)) + 8] }, opts);
   }
   function asym(kind, a, w) {
     const mx = (x) => Math.max(1, x);
@@ -801,13 +813,18 @@
   function drawRegBode(kind, el, opts) {
     const R = S.R, l5 = R.lr5;
     const sys = kind === 'pid' ? l5.Wrp2x : l5.Wrp1x, a = kind === 'pid' ? l5.ap2 : l5.ap1;
-    const w = NC.logspace(-2, 4, 700);
+    const brk = kind === 'pid' ? [1 / a.T1, 1 / a.T2, 1 / a.T3] : [1 / a.T1, 1 / a.T2, 1 / a.T3, 1 / a.T4];
+    const w = NC.logspace(-2, 4, 700).concat(brk).sort((x, y) => x - y);
     const bd = NC.bodeData(x => NC.freq(sys, x), w);
     const as = w.map(x => asym(kind, a, x));
-    const brk = kind === 'pid' ? [1 / a.T1, 1 / a.T2, 1 / a.T3] : [1 / a.T1, 1 / a.T2, 1 / a.T3, 1 / a.T4];
-    const ann = brk.map((b, k) => ({ x: Math.log10(b), y: asym(kind, a, b), xref: 'x', yref: 'y', text: 'ω' + (k + 1) + '=' + (+b.toPrecision(3)).toString().replace('.', ','), showarrow: true, arrowhead: 0, ax: 0, ay: k % 2 ? 26 : -26 }));
-    const lo = Math.min(...bd.mag.filter((v, k) => w[k] < 3000)), hi = Math.max(...bd.mag.filter((v, k) => w[k] < 3000));
-    CH.bode(el || $('#p-lr5_bode_' + kind), [{ w, mag: bd.mag, name: 'Wрп(s) = Wж/Wн (точная)' }, { w, mag: as, name: 'асимптотическая аппроксимация', dash: 'dash' }], null, Object.assign({ h: 360, annotations: ann, yrange: [lo - 8, Math.min(hi, lo + 80) + 6] }, opts || {}));
+    // контрольные точки ставятся на точной ЛАЧХ (как в методичке)
+    const chk = kind === 'pid' ? [['', a.wref, 30, -30], ['ω1', brk[0], -50, 34], ['ω2', brk[1], -50, -34]]
+      : [['ω1', brk[0], 50, -30], ['ω2', brk[1], 40, -40], ['ω3', brk[2], -50, -40]];
+    const num = v => (+v.toPrecision(3)).toString().replace('.', ',');
+    const pts = chk.map(([nm, wx, ax, ay]) => ({ w: wx, L: NC.bodeData(x => NC.freq(sys, x), [wx]).mag[0], nm, ax, ay }));
+    const ann = pts.map(p => ({ x: Math.log10(p.w), y: p.L, xref: 'x', yref: 'y', text: (p.nm ? p.nm + ' = ' : 'ω = ') + num(p.w) + ' с⁻¹<br>L = ' + p.L.toFixed(1).replace('.', ',') + ' дБ', showarrow: true, arrowhead: 0, ax: p.ax, ay: p.ay, align: 'left' }));
+    const lo = Math.min(...as), hi = Math.max(...bd.mag.filter((v, k) => w[k] < 3000));
+    CH.bode(el || $('#p-lr5_bode_' + kind), [{ w, mag: bd.mag, name: 'Wрп(s) = Wж/Wн (точная)' }, { w, mag: as, name: 'асимптоты' }], null, Object.assign({ h: 380, annotations: ann, points: pts, yrange: [lo - 8, Math.min(hi, lo + 60) + 6] }, opts || {}));
   }
 
   /* ---------- моделирование ---------- */

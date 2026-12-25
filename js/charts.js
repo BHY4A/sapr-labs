@@ -52,6 +52,7 @@
       data.push({ x: c.w, y: c.mag, name: c.name || '', type: 'scatter', mode: 'lines', line: { color: col, width: 1.6, dash: c.dash || 'solid' }, xaxis: 'x', yaxis: 'y', hovertemplate: 'ω=%{x:.4g}<br>L=%{y:.3g} дБ<extra></extra>' });
       if (c.ph) data.push({ x: c.w, y: c.ph, name: c.name || '', showlegend: false, type: 'scatter', mode: 'lines', line: { color: col, width: 1.6, dash: c.dash || 'solid' }, xaxis: 'x2', yaxis: 'y2', hovertemplate: 'ω=%{x:.4g}<br>φ=%{y:.4g}°<extra></extra>' });
     });
+    if (opt.points) data.push({ x: opt.points.map(p => p.w), y: opt.points.map(p => p.L), type: 'scatter', mode: 'markers', marker: { color: th.fg, size: 7, symbol: 'square' }, showlegend: false, hoverinfo: 'skip', xaxis: 'x', yaxis: 'y' });
     const lay = baseLayout(th, opt.h || 440);
     lay.hovermode = 'closest';
     const hasPh = curves.some(c => c.ph);
@@ -122,19 +123,28 @@
     lay.xaxis = axis(th, xl); lay.yaxis = axis(th, yl);
     prep(el); return Plotly.react(el, data, lay, config);
   }
-  /* ЛАЧХ с запретной областью */
+  /* желаемые ЛАЧХ и запретная область (рис. 5.1 методички) */
   function forbidden(el, d, opt) {
     opt = opt || {};
     const th = theme(opt.export);
-    const data = [];
-    // запретная область
-    data.push({ x: d.zone.x, y: d.zone.y, type: 'scatter', mode: 'lines', fill: 'toself', fillcolor: th.zone, line: { color: th.zoneLine, width: 1.2 }, name: 'Запретная область', hoverinfo: 'skip' });
+    const line = (x, y, color, width, dash, name) => ({ x, y, type: 'scatter', mode: 'lines', line: { color, width, dash: dash || 'solid' }, name: name || '', showlegend: !!name, hoverinfo: 'skip' });
+    // штриховка под границей запретной области
+    const hx = [], hy = [];
+    d.bound.w.forEach((w, k) => { if (k % 4 === 0) { hx.push(w, w / 1.18, null); hy.push(d.bound.mag[k], d.bound.mag[k] - 5, null); } });
+    const data = [line(d.bound.w, d.bound.mag, th.zoneLine, 1.6, 'solid', 'Граница запретной области'), line(hx, hy, th.zoneLine, 1)];
     d.curves.forEach((c, k) => data.push({ x: c.w, y: c.mag, type: 'scatter', mode: 'lines', name: c.name, line: { color: th.c[k], width: 1.7, dash: c.dash || 'solid' }, hovertemplate: 'ω=%{x:.4g}<br>L=%{y:.3g} дБ<extra></extra>' }));
-    data.push({ x: [d.Ak[0]], y: [d.Ak[1]], type: 'scatter', mode: 'markers+text', marker: { color: th.zoneLine, size: 8 }, text: ['Aк'], textposition: 'top right', name: 'Aк', textfont: { color: th.fg }, hovertemplate: 'ωк=%{x:.4g}<br>L=%{y:.3g} дБ<extra></extra>' });
-    const lay = baseLayout(th, opt.h || 380); lay.showlegend = true; lay.margin.t = 30; lay.hovermode = 'closest';
+    // пунктир: L(ωк), ωк и продолжение −20 дБ/дек до KΩ
+    data.push(line([d.wlo, d.wk, d.wk], [d.Lk, d.Lk, d.yr[0]], th.muted, 1, 'dash'));
+    data.push(line([d.wk, d.KWp], [d.Lk, 0], th.muted, 1, 'dash'));
+    data.push(line([d.wk, d.wk], [d.Lk, d.Lk + 3.01], th.fg, 2));
+    data.push({ x: d.pts.map(p => p.w), y: d.pts.map(p => p.L), type: 'scatter', mode: 'markers', marker: { color: th.fg, size: 6 }, showlegend: false, hoverinfo: 'x' });
+    const lay = baseLayout(th, opt.h || 420); lay.showlegend = true; lay.margin.t = 30; lay.hovermode = 'closest';
     lay.xaxis = axis(th, 'ω, с⁻¹', { type: 'log', exponentformat: 'power' });
     lay.yaxis = axis(th, 'L(ω), дБ', { range: d.yr });
-    lay.shapes = [{ type: 'line', xref: 'paper', x0: 0, x1: 1, yref: 'y', y0: 0, y1: 0, line: { color: th.muted, width: 1, dash: 'dash' } }];
+    lay.shapes = [{ type: 'line', xref: 'paper', x0: 0, x1: 1, yref: 'y', y0: 0, y1: 0, line: { color: th.muted, width: 1 } }];
+    const note = (w, L, text, ax, ay) => ({ x: Math.log10(w), y: L, xref: 'x', yref: 'y', text, showarrow: true, arrowwidth: 0.7, arrowhead: 0, ax, ay, font: { size: 11, color: th.fg } });
+    lay.annotations = d.pts.map(p => note(p.w, p.L, p.text, p.ax, p.ay));
+    lay.annotations.push(note(d.wk, d.Lk + 1.5, '3 дБ', 34, -30), { x: Math.log10(d.wlo * 4), y: d.yr[0] + 16, xref: 'x', yref: 'y', text: 'Запретная область', showarrow: false, font: { size: 12, color: th.zoneLine } });
     prep(el); return Plotly.react(el, data, lay, config);
   }
 

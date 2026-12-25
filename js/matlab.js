@@ -121,31 +121,36 @@ end
   /* ---------- разметка графиков: локальные функции MATLAB, дописываются в конец скрипта ---------- */
   const PLOT_HELPERS = {
     ep_asym: String.raw`
-function ep_asym(Wx, K, T, nu)
-% точная ЛАЧХ регулятора и её асимптотическая аппроксимация с изломами
+function ep_asym(Wx, K, T, nu, wref)
+% точная ЛАЧХ регулятора, асимптоты и контрольные точки на точной кривой
 wb = 1./T;
-w = unique([logspace(-2, 4, 800) wb]);
-L = 20*log10(abs(squeeze(freqresp(Wx, w))));  L = L(:).';
+if nu == 2
+    wp = [wref wb(1) wb(2)];  nm = {'\\omega', '\\omega_1', '\\omega_2'};
+    ha = {'left', 'right', 'right'};  va = {'bottom', 'top', 'bottom'};
+else
+    wp = wb(1:3);  nm = {'\\omega_1', '\\omega_2', '\\omega_3'};
+    ha = {'left', 'left', 'right'};  va = {'bottom', 'bottom', 'bottom'};
+end
+w = unique([logspace(-2, 4, 800) wb wp]);
+db = @(v) reshape(20*log10(abs(squeeze(freqresp(Wx, v)))), 1, []);
 mx = @(x) max(1, x);
 if nu == 2
     A = @(v) 20*log10(K*mx(v*T(1)).*mx(v*T(2))./(v*T(1).*mx(v*T(3))));
 else
     A = @(v) 20*log10(K*mx(v*T(2)).*mx(v*T(3))./(mx(v*T(1)).*mx(v*T(4))));
 end
-semilogx(w, L, 'LineWidth', 1.5); hold on; grid on;
-semilogx(w, A(w), '--', 'LineWidth', 1.5);
-semilogx(wb, A(wb), 'ko', 'MarkerFaceColor', 'k');
-for k = 1:numel(wb)
-    xline(wb(k), ':');
-    text(wb(k), A(wb(k)) + 4*(-1)^(k+1), sprintf(' \\omega_%d = %.3g', k, wb(k)));
+L = db(w);
+semilogx(w, L, 'b', 'LineWidth', 1.3); hold on; grid on;
+semilogx(w, A(w), 'k', 'LineWidth', 1);
+for k = 1:numel(wp)
+    Lp = db(wp(k));
+    semilogx(wp(k), Lp, 'ks', 'MarkerFaceColor', 'k');
+    dy = 2; if strcmp(va{k}, 'top'), dy = -2; end
+    dx = 1.15; if strcmp(ha{k}, 'right'), dx = 1/dx; end
+    text(wp(k)*dx, Lp + dy, sprintf('%s = %.3g с^{-1}\nL = %.1f дБ', nm{k}, wp(k), Lp), ...
+        'HorizontalAlignment', ha{k}, 'VerticalAlignment', va{k}, 'BackgroundColor', [1 1 0.93], 'EdgeColor', [0.7 0.7 0.7]);
 end
-% наклоны участков, дБ/дек
-e = [w(1) sort(wb) w(end)];
-for k = 1:numel(e)-1
-    a = e(k); b = e(k+1); c = sqrt(a*b);
-    text(c, A(c) - 3, sprintf('%+.0f', (A(b) - A(a))/log10(b/a)), 'HorizontalAlignment', 'center', 'VerticalAlignment', 'top', 'Color', [0.4 0.4 0.4]);
-end
-ylim([min(L) - 8, max(L(w < 3000)) + 6]);
+ylim([min(A(w)) - 8, max(L(w < 3000)) + 6]);
 xlabel('\omega, с^{-1}'); ylabel('L(\omega), дБ');
 legend('точная W_{рп}', 'асимптоты', 'Location', 'northwest'); hold off;
 end
@@ -591,7 +596,7 @@ Wrp2 = Wzh2/sys8                    % точная ПФ регулятора
 % Аппроксимация ЛАЧХ асимптотами (параметры из веб-утилиты):
 Krp2 = ${m(a2.K)}; T1 = ${m(a2.T1)}; T2 = ${m(a2.T2)}; T3 = ${m(a2.T3)};
 Wrp2a = tf(Krp2*conv([T1 1], [T2 1]), conv([T1 0], [T3 1]))
-figure('Name', 'Рис. 5.2. ЛАЧХ регулятора положения, ν = 2'); ep_asym(Wrp2, Krp2, [T1 T2 T3], 2);
+figure('Name', 'Рис. 5.2. ЛАЧХ регулятора положения, ν = 2'); ep_asym(Wrp2, Krp2, [T1 T2 T3], 2, ${m(a2.wref)});
 title('ЛАЧХ регулятора положения, ν = 2');
 L2 = Wrp2a*sys8;  Phi2 = feedback(L2, 1);
 figure('Name', 'Рис. 5.3. α(t), ν = 2'); [y_, t_] = step(Phi2, 4); plot(t_, y_); grid on; xlabel('t, c'); ylabel('\\alpha(t), рад'); ep_step(t_, y_, 1); title('Переходная характеристика по заданию, ν = 2');
@@ -605,29 +610,48 @@ figure('Name', 'Рис. 5.4. Ошибка при εmax·t²/2'); plot(t, e2); xl
 %% ===== ν = 1: интегро-дифференцирующий регулятор =====
 Wzh1 = tf([KW*Ta KW], conv(conv([T1zh 1], [Tb 1]), [1 0]))
 
-%% Запретная область и желаемые ЛАЧХ (рис. 5.1)
-wv  = logspace(-2, 3, 600);
+%% Запретная область и желаемые ЛАЧХ (рис. 5.1): асимптотические ЛАЧХ
 KWp = Wmax_deg*60/dAW;  Kep = Emax_deg*60/dAE;          % без множителя sqrt(2): граница области
-Lb  = min(20*log10(KWp./wv), 20*log10(Kep./wv.^2));     % отрезки -20 и -40 дБ/дек
-Lmin = -60;
-m2 = squeeze(bode(Wzh2, wv));  m1 = squeeze(bode(Wzh1, wv));
-wk = Kep/KWp;  Lk = 20*log10(KWp/wk);                   % контрольная точка A_к
+wk  = Kep/KWp;  Lk = 20*log10(KWp/wk);                  % контрольная точка A_к
+w0g = sqrt(Kep);  wc = Ke*Ta;
+mx  = @(x) max(1, x);
+L2  = @(v) 20*log10(Ke*mx(v*Ta)./(v.^2.*mx(v*Tb)));
+L1  = @(v) 20*log10(KW*mx(v*Ta)./(v.*mx(v*T1zh).*mx(v*Tb)));
+Lb  = @(v) 20*log10(min(KWp./v, Kep./v.^2));
+wlo = min(wk, 1/T1zh)/10;  whi = max(KWp, 1/Tb)*3;
+wv  = unique([logspace(log10(wlo), log10(whi), 200) 1/T1zh 1/Ta 1/Tb wk]);
+wz  = wv(Lb(wv) > -30);
+ytop = max(L2(wlo), L1(wlo)) + 8;
 figure('Name', 'Рис. 5.1. Запретная область и желаемые ЛАЧХ');
-fill([wv fliplr(wv)], [Lb Lmin*ones(size(wv))], [1 0.88 0.88], 'EdgeColor', [0.75 0.2 0.2], 'LineWidth', 1.2); hold on;
-plot(wv, 20*log10(m2), 'Color', [0 0.447 0.741], 'LineWidth', 1.5);
-plot(wv, 20*log10(m1), '--', 'Color', [0.85 0.325 0.098], 'LineWidth', 1.5);
-plot(wk, Lk, 'ko', 'MarkerFaceColor', 'k'); text(wk, Lk, '  A_к', 'VerticalAlignment', 'bottom');
-yline(0, ':'); xline(wk, 'k:'); text(wk, Lmin + 8, sprintf('  \\\\omega_к = %.3g', wk)); text(0.02, Lmin + 20, 'запретная область', 'Color', [0.75 0.2 0.2]);
-set(gca, 'XScale', 'log'); grid on; ylim([Lmin, max(20*log10(m2(1)), 80) + 5]);
+h1 = semilogx(wv, L2(wv), 'b', 'LineWidth', 1.5); hold on; grid on;
+h2 = semilogx(wv, L1(wv), '--', 'Color', [0.85 0.33 0.1], 'LineWidth', 1.5);
+h3 = semilogx(wz, Lb(wz), 'r', 'LineWidth', 1.2);
+for v = wz(1:4:end)                                     % штриховка запретной области
+    semilogx([v v/1.18], [Lb(v) Lb(v) - 5], 'r');
+end
+semilogx([wlo wk wk], [Lk Lk -40], 'k--');              % L(wк) и wк
+semilogx([wk KWp], [Lk 0], 'k--');                      % -20 дБ/дек до K_Omega
+semilogx([wk wk], [Lk Lk + 3.01], 'k', 'LineWidth', 2);
+text(wk*1.1, Lk + 5, '3 дБ');
+semilogx([wlo whi], [0 0], 'k');
+px = [wk 1/T1zh 1/Ta 1/Tb wc w0g KWp];
+py = [Lk L1(1/T1zh) L2(1/Ta) L2(1/Tb) 0 0 0];
+pn = {'A_к', '\\omega_1', '\\omega_2', '\\omega_3', '\\omega_c', '\\omega_0', 'K_\\Omega'};
+semilogx(px, py, 'ko', 'MarkerFaceColor', 'k', 'MarkerSize', 5);
+for k = 1:numel(px)
+    dy = 3; if any(k == [1 2 6]), dy = -3; end
+    text(px(k)*1.06, py(k) + dy, pn{k});
+end
+text(wlo*2, -24, 'Запретная область', 'Color', 'r');
+xlim([wlo whi]); ylim([-40 ytop]);
 xlabel('\\omega, с^{-1}'); ylabel('L(\\omega), дБ');
-legend('Запретная область', 'W_ж(s), \\nu = 2', 'W_ж(s), \\nu = 1', 'A_к', 'Location', 'southwest');
-title('Запретная область и желаемые ЛАЧХ');
+legend([h1 h2 h3], 'L_ж, \\nu = 2', 'L_ж, \\nu = 1', 'граница запретной области', 'Location', 'northeast');
 hold off;
 
 Wrp1 = Wzh1/sys8
 Krp1 = ${m(a1.K)}; T1i = ${m(a1.T1)}; T2i = ${m(a1.T2)}; T3i = ${m(a1.T3)}; T4i = ${m(a1.T4)};
 Wrp1a = tf(Krp1*conv([T2i 1], [T3i 1]), conv([T1i 1], [T4i 1]))
-figure('Name', 'Рис. 5.6. ЛАЧХ регулятора положения, ν = 1'); ep_asym(Wrp1, Krp1, [T1i T2i T3i T4i], 1);
+figure('Name', 'Рис. 5.6. ЛАЧХ регулятора положения, ν = 1'); ep_asym(Wrp1, Krp1, [T1i T2i T3i T4i], 1, []);
 title('ЛАЧХ регулятора положения, ν = 1');
 L1 = Wrp1a*sys8;  Phi1 = feedback(L1, 1);
 figure('Name', 'Рис. 5.7. α(t), ν = 1'); [y_, t_] = step(Phi1, 2); plot(t_, y_); grid on; xlabel('t, c'); ylabel('\\alpha(t), рад'); ep_step(t_, y_, 1); title('Переходная характеристика по заданию, ν = 1');
