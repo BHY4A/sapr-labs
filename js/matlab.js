@@ -128,7 +128,11 @@ if ~isstable(Phi)
 end
 [num, den] = tfdata(Phi, 'v');
 s = 1j*logspace(-3,5,4000);
-Mfact = max(abs(polyval(num,s)./polyval(den,s))) / abs(num(end)/den(end));
+% Уточняем пик между узлами частотной сетки, в том числе при узком резонансе.
+[pk, j] = max(abs(polyval(num,s)./polyval(den,s)));
+lo = abs(s(max(1,j-1))); hi = abs(s(min(numel(s),j+1)));
+[~, neg] = fminbnd(@(w) -abs(polyval(num,1j*w)/polyval(den,1j*w)), lo, hi);
+Mfact = max([1 pk/abs(num(end)/den(end)) -neg/abs(num(end)/den(end))]);
 [N, D] = tfdata(L, 'v');
 errSteady = q*D(end-nu)/(N(end)+D(end));
 end
@@ -144,7 +148,7 @@ wm = exp(x);
 end
 `,
     ep_asym: String.raw`
-function ep_asym(Wx, K, T, nu, wref)
+function ep_asym(Wx, K, T, nu, wref, wm)
 % Изломы задают асимптоты. Квадраты отмечают отсчёты на точной ЛАЧХ.
 wb = 1./T; wp = [wref wb(1:end-1)];
 if nu == 2
@@ -156,8 +160,8 @@ else
     nm = {'\omega', '\omega_1', '\omega_2', '\omega_3'};
     ha = {'left', 'right', 'left', 'right'};  va = {'bottom', 'top', 'bottom', 'bottom'};
 end
-whi = max(2*wref, 1.8*wb(end));
-w = unique([logspace(log10(wlo), log10(whi), 700) wb wp]);
+whi = max([2*wref 1.35*wb(end) 1.1*wm]);
+w = unique([logspace(log10(wlo), log10(whi), 700) wb wp wm]);
 db = @(v) reshape(20*log10(abs(squeeze(freqresp(Wx, v)))), 1, []);
 mx = @(x) max(1, x);
 if nu == 2
@@ -168,19 +172,39 @@ end
 L = db(w); knots = [wlo wb whi]; La = A(knots);
 hExact = semilogx(w, L, 'b', 'LineWidth', 1.3); hold on; grid on;
 hAsym = semilogx(knots, La, 'k', 'LineWidth', 1);
-xlim([wlo whi]); ylim([min([L La])-8, max([L La db(wref)+6])+3]);
+ylo = min([L La])-10; yhi = max([L La db(wref)+7])+3;
+xlim([wlo whi]); ylim([ylo yhi]);
+fprintf('      ω, с^-1   L точн., дБ   L асимпт., дБ\n');
+for v = wb
+    fprintf('%13.6g %12.6g %14.6g\n', v, db(v), A(v));
+end
+fprintf('Минимум кривой: ω = %.6g, L = %.6g дБ, ломаная = %.6g дБ\n', wm, db(wm), A(wm));
+if nu == 1 && wb(2) > wb(1)
+    fprintf('На спаде: %.6g - 20 lg(%.6g / %.6g) = %.6g дБ\n', ...
+        A(wb(1)), wb(2), wb(1), A(wb(1))-20*log10(wb(2)/wb(1)));
+end
+if all(abs(log(wp/wm)) > 1e-4) && wb(1) ~= wb(2)
+    ym = db(wm) - 0.06*(yhi-ylo);
+    semilogx([wm wm], [db(wm) ym], 'k-', 'LineWidth', 0.6);
+    text(wm, ym, sprintf('\\omega_{min} = %.4g с^{-1}\nL = %.2f дБ', wm, db(wm)), ...
+        'HorizontalAlignment','center','VerticalAlignment','top','FontSize',9, ...
+        'BackgroundColor',[1 1 1],'EdgeColor',[0.7 0.7 0.7]);
+end
 for k = 1:numel(wp)
     if nu == 1 && wb(1) == wb(2) && (k == 2 || k == 3), continue; end
     Lp = db(wp(k));
+    if k > 1
+        semilogx([wp(k) wp(k)], [Lp A(wp(k))], 'k:', 'LineWidth', 0.8);
+    end
     semilogx(wp(k), Lp, 'ks', 'MarkerFaceColor', 'k', 'MarkerSize', 5);
     dy = 2; if strcmp(va{k}, 'top'), dy = -2; end
-    dx = 1.15; if nu == 2 && k == 2, dx = 1.65; end
+    dx = 1.15; if nu == 2 && k == 2, dx = 2.3; end
     if nu == 1 && k == 4
         ha{k} = 'center'; dx = 1;
         dy = max(8, db(wp(3))-Lp+9);
     end
     if strcmp(ha{k}, 'right'), dx = 1/dx; end
-    text(wp(k)*dx, Lp + dy, sprintf('%s = %.4g с^{-1}\nL = %.1f дБ', nm{k}, wp(k), Lp), ...
+    text(wp(k)*dx, Lp + dy, sprintf('%s = %.4g с^{-1}\nL = %.2f дБ', nm{k}, wp(k), Lp), ...
         'HorizontalAlignment', ha{k}, 'VerticalAlignment', va{k}, 'FontSize', 9, ...
         'BackgroundColor', [1 1 0.93], 'EdgeColor', [0.7 0.7 0.7]);
 end
@@ -619,24 +643,22 @@ T1zh = min(max([2 ceil(2*KW*Ta/wcLim)/2 5/wM]), KW/Ke);`;
     const a2 = l5.ap2, a1 = l5.ap1;
     const pid = a2.manual ? `% Введённые вручную параметры
 Krp2 = ${m(a2.K)}; T1 = ${m(a2.T1)}; T2 = ${m(a2.T2)}; T3 = ${m(a2.T3)};` : `% Пример 5.1, с. 104. Первая асимптота через точку при 1 с^(-1), (5.15).
-db2 = @(v) reshape(20*log10(abs(squeeze(freqresp(Wrp2,v)))),1,[]);
 wb2 = [100 1000];     % начало и ограничение подъёма по примеру
-[Lmin2, wm2] = ep_floor(db2, 1, wb2(1));
 KI = 10^(db2(1)/20);
 Krp2 = 10^(Lmin2/20);
 T1 = Krp2/KI; T2 = 1/wb2(1); T3 = 1/wb2(2);`;
     const id = a1.manual ? `% Введённые вручную параметры
 Krp1 = ${m(a1.K)}; T1i = ${m(a1.T1)}; T2i = ${m(a1.T2)}; T3i = ${m(a1.T3)}; T4i = ${m(a1.T4)};` : `% Пример 5.2, с. 112. Ориентир первого отсчёта на рис. 5.9: 36.6 - 35.1 = 1.5 дБ.
-db1 = @(v) reshape(20*log10(abs(squeeze(freqresp(Wrp1,v)))),1,[]);
 wb1 = [100 1000];     % третья и четвёртая частоты сопряжения
 Krp1 = KW*i*Kos/Kdp; L0 = 20*log10(Krp1);
-[Lmin1, wm1] = ep_floor(db1, wref1, wb1(1));
 drop = max(0, min(1.5, (L0-Lmin1)/2));
 lo = min(wref1, 0.001/T1zh); hi = wm1;
 for k = 1:60
     v = sqrt(lo*hi);
     if db1(v) > L0-drop, lo = v; else, hi = v; end
 end
+% Lmin1 определяет высоту горизонтали. Она начинается в точке
+% пересечения с прямой -20 дБ/дек. Касание с точной кривой при wm1.
 w1i = sqrt(lo*hi); w2i = w1i*10^((L0-Lmin1)/20);
 if drop == 0
     warning('Нет спада относительно начального уровня. Проверьте T1ж.');
@@ -723,10 +745,12 @@ hold off;
 %% ===== ν = 2: ПИД-регулятор положения =====
 Wzh2 = tf([Ke*Ta Ke], [Tb 1 0 0])
 Wrp2 = Wzh2/sys8                    % точная ПФ регулятора
+db2 = @(v) reshape(20*log10(abs(squeeze(freqresp(Wrp2,v)))),1,[]);
+[Lmin2, wm2] = ep_floor(db2, 1, 1000);
 ${pid}
 fprintf('ν=2: K = %.8g, частоты сопряжения (с^-1) = %.6g, %.6g, %.6g\\n', Krp2, 1/T1, 1/T2, 1/T3);
 Wrp2a = tf(Krp2*conv([T1 1], [T2 1]), conv([T1 0], [T3 1]))
-figure('Name', 'Рис. 5.2. ЛАЧХ регулятора положения, ν = 2', 'Position', [100 100 960 540]); ep_asym(Wrp2, Krp2, [T1 T2 T3], 2, ${m(a2.wref)});
+figure('Name', 'Рис. 5.2. ЛАЧХ регулятора положения, ν = 2', 'Position', [100 100 960 540]); ep_asym(Wrp2, Krp2, [T1 T2 T3], 2, ${m(a2.wref)}, wm2);
 title('ЛАЧХ регулятора положения, ν = 2');
 L2 = Wrp2a*sys8;  Phi2 = feedback(L2, 1);
 [Mfact2, errSteady2] = ep_quality(Phi2, L2, 2, Emax);
@@ -745,10 +769,12 @@ Wzh1 = tf([KW*Ta KW], conv(conv([T1zh 1], [Tb 1]), [1 0]))
 
 Wrp1 = Wzh1/sys8
 wref1 = min(0.01, 0.1/T1zh);
+db1 = @(v) reshape(20*log10(abs(squeeze(freqresp(Wrp1,v)))),1,[]);
+[Lmin1, wm1] = ep_floor(db1, wref1, 1000);
 ${id}
 fprintf('ν=1: K = %.8g, частоты сопряжения (с^-1) = %.6g, %.6g, %.6g, %.6g\\n', Krp1, 1/T1i, 1/T2i, 1/T3i, 1/T4i);
 Wrp1a = tf(Krp1*conv([T2i 1], [T3i 1]), conv([T1i 1], [T4i 1]))
-figure('Name', 'Рис. 5.6. ЛАЧХ регулятора положения, ν = 1', 'Position', [100 100 960 540]); ep_asym(Wrp1, Krp1, [T1i T2i T3i T4i], 1, wref1);
+figure('Name', 'Рис. 5.6. ЛАЧХ регулятора положения, ν = 1', 'Position', [100 100 960 540]); ep_asym(Wrp1, Krp1, [T1i T2i T3i T4i], 1, wref1, wm1);
 title('ЛАЧХ регулятора положения, ν = 1');
 L1 = Wrp1a*sys8;  Phi1 = feedback(L1, 1);
 [Mfact1, errSteady1] = ep_quality(Phi1, L1, 1, Wmax);

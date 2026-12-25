@@ -712,20 +712,53 @@
   }
   function approxForm(kind) {
     const a = kind === 'pid' ? S.R.lr5.ap2 : S.R.lr5.ap1;
-    const ws = kind === 'pid' ? [1 / a.T1, 1 / a.T2, 1 / a.T3] : [1 / a.T1, 1 / a.T2, 1 / a.T3, 1 / a.T4];
+    const ws = L.regBreaks(kind, a);
+    const sys = kind === 'pid' ? S.R.lr5.Wrp2x : S.R.lr5.Wrp1x;
+    const t = !a.manual && L.riseTangent(sys, a);
+    const fit = t && t.rise > a.wmin && t.rise < t.contact && t.contact < ws[ws.length - 1];
     const f = (k, lab, v) => `<div class="fld"><label for="ap-${kind}-${k}"><span>${lab}</span></label><input id="ap-${kind}-${k}" inputmode="decimal" value="${String(+v.toPrecision(5)).replace(".", ",")}"></div>`;
     return `<div class="approx"><h4>Параметры аппроксимации ЛАЧХ ${kind === 'pid' ? '(ПИД)' : '(интегро-дифференцирующий)'}</h4>
-      <p>${a.manual ? 'Заданы вручную.' : 'Последние две частоты приняты по примерам на с. 104 и 112 практикума.'} Можно снять значения с графика самостоятельно (наведите курсор на ЛАЧХ) и пересчитать модель.</p>
+      <p>Квадраты показывают отсчёты на точной кривой. Пунктир связывает их с изломами. Минимум кривой при ω<sub>min</sub> = ${fnum(a.wmin)} с⁻¹ задаёт высоту средней горизонтали в автоматическом режиме.</p>
+      <p>${a.manual ? 'Параметры заданы вручную.' : 'Взяты частоты 100 и 1000 с⁻¹ из примеров на с. 104 и 112.'}${fit ? ' Если провести прямую +20 дБ/дек по касательной при ' + fnum(t.contact) + ' с⁻¹, подъём начнётся при ' + fnum(t.rise) + ' с⁻¹.' : ''}</p>
       <div class="form-grid">${f('K', 'K<sub>рп</sub>', a.K)}${ws.map((w, k) => f('w' + (k + 1), 'ω<sub>' + (k + 1) + '</sub>, с⁻¹', w)).join('')}</div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" data-apply="${kind}">Применить</button>${a.manual ? '<button class="btn sm ghost" data-auto="' + kind + '">Вернуть автоматические</button>' : ''}</div></div>`;
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" data-apply="${kind}">Применить</button>
+        ${kind === 'id' && a.drop ? '<button class="btn sm ghost" data-pair title="Вычислить ω₁ по введённым ω₂ и Kрп с сохранением уровня минимума">Найти ω₁ по ω₂ и L<sub>min</sub></button>' : ''}
+        ${fit ? `<button class="btn sm ghost" data-rise="${kind}" data-w="${t.rise}">Подъём по касательной</button>` : ''}${a.manual ? '<button class="btn sm ghost" data-auto="' + kind + '">Вернуть автоматические</button>' : ''}</div></div>`;
   }
   function bindApprox() {
+    // Расчётные подсказки заполняют поля. Пересчёт модели — по кнопке «Применить».
+    const read = (kind, k) => {
+      const field = $('#ap-' + kind + '-' + k);
+      const v = Number(field.value.trim().replace(',', '.'));
+      if (!field.dataset.exact) return v;
+      const exact = Number(field.dataset.exact);
+      return v === +exact.toPrecision(6) ? exact : v;
+    };
+    const suggest = (kind, k, v) => {
+      const field = $('#ap-' + kind + '-' + k);
+      field.value = String(+v.toPrecision(6)).replace('.', ',');
+      field.dataset.exact = v;
+      field.focus();
+      toast('Проверьте частоты и нажмите «Применить»');
+    };
+    $$('[data-rise]').forEach(b => b.onclick = () => {
+      const kind = b.dataset.rise;
+      suggest(kind, kind === 'pid' ? 'w2' : 'w3', Number(b.dataset.w));
+    });
+    $$('[data-pair]').forEach(b => b.onclick = () => {
+      const a = S.R.lr5.ap1;
+      const K = read('id', 'K'), w2 = read('id', 'w2');
+      const gain = K === +a.K.toPrecision(5) ? a.K : K;
+      const freq = w2 === +(1 / a.T2).toPrecision(5) ? 1 / a.T2 : w2;
+      const w1 = freq * 10 ** (a.Lmin / 20) / gain;
+      if (!(Number.isFinite(w1) && w1 > 0 && w1 < freq)) { toast('Проверьте Kрп и ω₂. Начальный уровень должен быть выше минимума.'); return; }
+      suggest('id', 'w1', w1);
+    });
     $$('[data-apply]').forEach(b => b.onclick = () => {
       const kind = b.dataset.apply, key = kind === 'pid' ? 'pid' : 'idr';
       const a = kind === 'pid' ? S.R.lr5.ap2 : S.R.lr5.ap1;
-      const read = k => Number($('#ap-' + kind + '-' + k).value.trim().replace(',', '.'));
-      const ws = Array.from({ length: kind === 'pid' ? 3 : 4 }, (_, j) => read('w' + (j + 1)));
-      const K = read('K');
+      const ws = Array.from({ length: kind === 'pid' ? 3 : 4 }, (_, j) => read(kind, 'w' + (j + 1)));
+      const K = read(kind, 'K');
       if (![K, ...ws].every(v => Number.isFinite(v) && v > 0)) { toast('Введите положительные числа'); return; }
       if (ws.some((w, j) => j && w <= ws[j - 1])) { toast('Частоты должны идти в порядке возрастания'); return; }
       // Оставляем полную точность неизменённых полей.
@@ -819,66 +852,81 @@
       yr: [-40, Math.max(L2(wlo), L1(wlo)) + 8]
     }, opts);
   }
-  function asym(kind, a, w) {
-    const mx = (x) => Math.max(1, x);
-    return kind === 'pid' ? 20 * Math.log10(a.K * mx(w * a.T1) * mx(w * a.T2) / (w * a.T1 * mx(w * a.T3)))
-      : 20 * Math.log10(a.K * mx(w * a.T2) * mx(w * a.T3) / (mx(w * a.T1) * mx(w * a.T4)));
-  }
   function drawRegBode(kind, el, opts) {
     const R = S.R, l5 = R.lr5;
     const sys = kind === 'pid' ? l5.Wrp2x : l5.Wrp1x, a = kind === 'pid' ? l5.ap2 : l5.ap1;
-    const brk = kind === 'pid' ? [1 / a.T1, 1 / a.T2, 1 / a.T3] : [1 / a.T1, 1 / a.T2, 1 / a.T3, 1 / a.T4];
+    const brk = L.regBreaks(kind, a);
     // Последнее сопряжение ограничивает подъём. Квадраты — только отсчёты
     // на точной кривой (рис. 5.2 и 5.9), включая НЧ-плато при ν = 1.
     const marks = [a.wref, ...brk.slice(0, -1)];
     const left = Math.min(kind === 'pid' ? 0.1 : 0.008, a.wref * 0.8, brk[0] / 2);
-    const right = Math.max(a.wref * 2, brk[brk.length - 1] * 1.8);
-    const w = NC.logspace(Math.log10(left), Math.log10(right), 700).concat(brk, marks).sort((x, y) => x - y);
+    const right = Math.max(a.wref * 2, brk[brk.length - 1] * 1.35, a.wmin * 1.1);
+    const w = NC.logspace(Math.log10(left), Math.log10(right), 700).concat(brk, marks, a.wmin).sort((x, y) => x - y);
     const bd = NC.bodeData(x => NC.freq(sys, x), w);
-    const knots = [left, ...brk, right], as = knots.map(x => asym(kind, a, x));
+    const knots = [left, ...brk, right], as = knots.map(x => L.regAsym(kind, a, x));
     const host = el || $('#p-lr5_bode_' + kind), narrow = host.clientWidth < 530;
     const offsets = kind === 'pid'
       ? [[narrow ? 14 : 42, -48], [-56, 38], [narrow ? -6 : -24, -42]]
-      : [[narrow ? 36 : 56, -38], [narrow ? -20 : -40, 40], [narrow ? 0 : 50, -44], [narrow ? -4 : -22, narrow ? -102 : -52]];
+      : [[narrow ? 36 : 56, -38], [narrow ? -20 : -40, 40], [narrow ? 0 : 50, narrow ? -48 : -44], [narrow ? -28 : -22, narrow ? -152 : -52]];
     const num = v => (+v.toPrecision(4)).toString().replace('.', ',');
     const pts = marks.map((wx, k) => ({
       w: wx, L: bd.mag[w.indexOf(wx)], nm: k ? 'ω<sub>' + k + '</sub>' : 'ω',
       ax: offsets[k][0], ay: offsets[k][1]
     }));
     if (kind === 'id' && a.T1 === a.T2) pts.splice(1, 2);
-    const yrange = [Math.min(...as, ...bd.mag) - 8, Math.max(...as, ...bd.mag, pts[0].L + 6) + 3];
+    const labels = pts.slice();
+    if (narrow && kind === 'id' && labels.length === 4) {
+      // Самый правый отсчёт на узком экране выносим выше остальных.
+      labels.splice(2, 0, labels.pop());
+    }
+    if (a.drop !== 0 && !pts.some(p => Math.abs(Math.log(p.w / a.wmin)) < 1e-4))
+      labels.unshift({ w: a.wmin, L: a.Lmin, nm: 'ω<sub>min</sub>', ax: narrow ? -12 : 0, ay: 44 });
+    const yrange = [Math.min(...as, ...bd.mag) - 10, Math.max(...as, ...bd.mag, pts[0].L + 6) + 3];
     // На узком графике раздвигаем рамки по вертикали. У соседних
     // вариантов изломы могут быть ближе, чем ширина подписи.
-    const W = host.clientWidth - 72, H = ((opts && opts.h) || 420) - (narrow ? 110 : 92);
+    const height = (opts && opts.h) || (narrow ? 490 : 550);
+    const W = host.clientWidth - 72, H = height - (narrow ? 110 : 92);
     const px = v => W * Math.log10(v / left) / Math.log10(right / left);
     const py = v => H * (yrange[1] - v) / (yrange[1] - yrange[0]);
-    const placed = [], samples = w.map((v, i) => [px(v), py(bd.mag[i]), py(asym(kind, a, v))]);
-    for (const p of pts) {
-      const x = px(p.w), y = py(p.L), dx = narrow ? 36 : 47;
+    const placed = [], samples = w.map((v, i) => [px(v), py(bd.mag[i]), py(L.regAsym(kind, a, v))]);
+    // Выноски не должны проходить через текст соседних подписей.
+    const crosses = (x, y, tx, ty, cx, cy, dx) => {
+      for (let k = 1; k < 20; k++) {
+        if (Math.abs(x + (tx-x)*k/20 - cx) < dx && Math.abs(y + (ty-y)*k/20 - cy) < 20) return true;
+      }
+      return false;
+    };
+    for (const p of labels) {
+      const x = px(p.w), y = py(p.L), dx = narrow ? 40 : 54;
       const candidates = [];
       for (const ax of [p.ax, 0, -dx, dx, -1.7 * dx, 1.7 * dx]) {
         const cx = Math.max(dx, Math.min(W - dx, x + ax));
-        for (const ay of [p.ay, -45, 45, -74, -102, -130, 74]) {
+        for (const ay of [p.ay, -45, 45, -74, -102, -130, 74, -160, 102]) {
           const cy = y + ay;
           if (cy < 20 || cy > H - 20 || placed.some(q => Math.abs(q.cx - cx) < dx * 2 && Math.abs(q.cy - cy) < 42)) continue;
           const hits = (v, db) => Math.abs(px(v) - cx) < dx && Math.abs(py(db) - cy) < 21;
-          if (pts.some(q => hits(q.w, q.L))) continue;
+          if (labels.some(q => hits(q.w, q.L))) continue;
           const coversLine = samples.some(([u, v, t]) => Math.abs(u - cx) < dx && Math.min(Math.abs(v - cy), Math.abs(t - cy)) < 21);
-          candidates.push({ cx, cy, score: (coversLine ? 200 : 0) + Math.hypot(cx - x - p.ax, ay - p.ay) });
+          const crossesText = placed.some(q => crosses(x, y, cx, cy, q.cx, q.cy, dx) || crosses(q.x, q.y, q.cx, q.cy, cx, cy, dx));
+          candidates.push({ x, y, cx, cy, score: (crossesText ? 400 : 0) + (coversLine ? 200 : 0) + Math.hypot(cx - x - p.ax, ay - p.ay) });
         }
       }
       const best = candidates.sort((a, b) => a.score - b.score)[0];
       if (best) { placed.push(best); p.ax = best.cx - x; p.ay = best.cy - y; }
     }
-    const ann = pts.map(p => ({
+    const ann = labels.map(p => ({
       x: Math.log10(p.w), y: p.L, xref: 'x', yref: 'y',
-      text: p.nm + ' = ' + num(p.w) + (narrow ? '' : ' с⁻¹') + '<br>L = ' + p.L.toFixed(1).replace('.', ',') + ' дБ',
+      text: p.nm + ' = ' + num(p.w) + (narrow ? '' : ' с⁻¹') + '<br>L = ' + p.L.toFixed(2).replace('.', ',') + ' дБ',
       showarrow: true, arrowhead: 0, ax: p.ax, ay: p.ay, align: 'left'
+    }));
+    const shapes = pts.slice(1).map(p => ({
+      type: 'line', xref: 'x', yref: 'y', x0: p.w, x1: p.w, y0: L.regAsym(kind, a, p.w), y1: p.L,
+      layer: 'below', line: { color: CH.theme(opts && opts.export).muted, width: 1, dash: 'dot' }
     }));
     return CH.bode(host, [
       { w, mag: bd.mag, name: 'Wрп(s) = Wж/Wн (точная)' },
       { w: knots, mag: as, width: 1.05, color: CH.theme(opts && opts.export).fg, name: 'Асимптоты' }
-    ], null, Object.assign({ h: 420, annotations: ann, points: pts, xrange: [left, right],
+    ], null, Object.assign({ h: height, shapes, annotations: ann, points: pts, xrange: [left, right],
       yrange }, opts || {}));
   }
 
@@ -1272,7 +1320,7 @@
       return CH.time(d, [{ x: r.s3.t, y: r.s3.ea }], 't, с', 'Δαм, рад', ex);
     }
   }
-  const PNG_H = { lr3_bode: 520, lr4_bode: 520, lr4_nyq: 520, lr5_zh: 440, lr5_bode_pid: 420, lr5_bode_id: 420 };
+  const PNG_H = { lr3_bode: 520, lr4_bode: 520, lr4_nyq: 520, lr5_zh: 440, lr5_bode_pid: 550, lr5_bode_id: 550 };
   async function plotPng(id) {
     const host = document.createElement('div'); host.style.cssText = 'position:fixed;left:-12000px;top:0;width:900px;';
     document.body.appendChild(host);
@@ -1442,8 +1490,8 @@
     await snap('lr4_step', d => CH.time(d, [{ x: s.lr4.a.t, y: s.lr4.a.W, name: 'цифровой РС' }, { x: s.lr3.a.t, y: s.lr3.a.W, name: 'аналоговый РС', dash: 'dash' }], 't, с', 'Ω(t), рад/с', ex));
     await snap('lr4_dist', d => CH.time(d, [{ x: s.lr4.b.t, y: s.lr4.b.W, name: 'цифровой РС' }, { x: s.lr3.b.t, y: s.lr3.b.W, name: 'аналоговый РС', dash: 'dash' }], 't, с', 'Ω(t), рад/с', ex));
     await snap('lr5_zh', d => drawForbidden(d, ex));
-    await snap('lr5_bode_pid', d => drawRegBode('pid', d, ex));
-    await snap('lr5_bode_id', d => drawRegBode('id', d, ex));
+    await snap('lr5_bode_pid', d => drawRegBode('pid', d, ex), PNG_H.lr5_bode_pid);
+    await snap('lr5_bode_id', d => drawRegBode('id', d, ex), PNG_H.lr5_bode_id);
     for (const t of ['lr5', 'lr6']) for (const kind of ['pid', 'id']) {
       const r = s[t + kind];
       await snap(t + '_step_' + kind, d => CH.time(d, [{ x: r.s1.t, y: r.s1.alpha }], 't, с', 'α(t), рад', ex));

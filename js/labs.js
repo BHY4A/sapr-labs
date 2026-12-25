@@ -562,10 +562,11 @@
     L5.tex('W_{рп}(s)=\\dfrac{W_ж(s)}{W_н(s)}=' + tfTex(normTf(Wrp2x)));
     const ap2 = approxPID(Wrp2x, P);
     L5.plot('lr5_bode_pid', 'ЛАЧХ регулятора положения (ν = 2) и её асимптотическая аппроксимация');
-    L5.p('Для ПИД-регулятора наклоны четырёх асимптот составляют −20, 0, +20 и 0 дБ/дек. Квадратами отмечены отсчёты на точной ЛАЧХ.');
+    L5.p('Для ПИД-регулятора наклоны четырёх асимптот составляют −20, 0, +20 и 0 дБ/дек. Квадраты показывают значения точной ЛАЧХ на выбранных частотах.');
+    bodeCheck(L5, 'pid', ap2, Wrp2x);
     if (ap2.manual) L5.p('Коэффициент передачи и частоты сопряжения заданы вручную.');
     else {
-      L5.p(`По формуле (5.15) проводим первую асимптоту через точку точной ЛАЧХ при ω = 1 с⁻¹. Её ордината равна ${fnum(ap2.Lref)} дБ. Среднюю горизонталь проводим через минимум ${fnum(ap2.Lmin)} дБ при ω = ${fnum(ap2.wmin)} с⁻¹. Их пересечение даёт ω<sub>1</sub>. Частоты начала подъёма и его ограничения принимаем равными 100 и 1000 с⁻¹, как в примере 5.1.`);
+      L5.p(`По примеру 5.1 для формулы (5.15) берём отсчёт точной ЛАЧХ при ω = 1 с⁻¹. Через эту точку проводим прямую с наклоном −20 дБ/дек. Ордината точки равна ${fnum(ap2.Lref)} дБ. Среднюю горизонталь проводим через минимум ${fnum(ap2.Lmin)} дБ при ω = ${fnum(ap2.wmin)} с⁻¹. Их пересечение даёт ω<sub>1</sub>. Частоты начала подъёма и его ограничения принимаем равными 100 и 1000 с⁻¹, как в примере 5.1.`);
       L5.eq('\\dfrac{K_{рп}}{T_1}', '10^{L(1)/20}', `10^{${n(ap2.Lref)}/20}`, ap2.KI, 'с⁻¹');
       L5.eq('\\omega_1', '\\dfrac{K_{рп}/T_1}{10^{L_{min}/20}}', `\\dfrac{${n(ap2.KI)}}{10^{${n(ap2.Lmin)}/20}}`, 1 / ap2.T1, 'с⁻¹');
     }
@@ -602,19 +603,33 @@
     L5.tex('W_{рп}(s)=\\dfrac{W_ж(s)}{W_н(s)}=' + tfTex(normTf(Wrp1x)));
     const ap1 = approxID(Wrp1x, T1zh1, KW * i * Kos / Kdp, P);
     L5.plot('lr5_bode_id', 'ЛАЧХ регулятора положения (ν = 1) и её асимптотическая аппроксимация');
+    bodeCheck(L5, 'id', ap1, Wrp1x);
     if (!ap1.manual && !ap1.drop) {
       const msg = 'При выбранной T<sub>1ж</sub> на участке до 100 с⁻¹ нет спада ниже начального уровня. Две первые постоянные времени совпадают и соответствующие звенья сокращаются. Для пяти асимптот требуется изменить T<sub>1ж</sub> или задать сопряжения вручную.';
       L5.note(msg, 'warn').rep(msg);
     } else L5.p('Для интегро-дифференцирующего регулятора наклоны пяти асимптот составляют 0, −20, 0, +20 и 0 дБ/дек.');
     if (!ap1.manual && ap1.drop) {
-      L5.p(`Начальная горизонталь имеет уровень ${fnum(ap1.L0)} дБ. На рисунке 5.9 практикума у первого излома уровень снижается с 36,6 до 35,1 дБ. Для автоматического выбора ω<sub>1</sub> используем этот графический ориентир${ap1.drop < 1.5 ? ', уменьшив спад до половины глубины минимума' : ''}.`);
+      L5.p(`Начальный уровень L<sub>0</sub> равен ${fnum(ap1.L0)} дБ. Первый излом выбираем графически. Для начальной оценки берём спад точной ЛАЧХ на ${fnum(ap1.drop)} дБ${ap1.drop < 1.5 ? ' (половину глубины минимума)' : ' по разности двух отсчётов на рис. 5.9 (36,6 и 35,1 дБ)'}. Частота этого отсчёта определяет ω<sub>1</sub>. Начальная горизонталь сохраняет уровень L<sub>0</sub> до ω<sub>1</sub>.`);
+      L5.note('В практикуме частоты снимают с графика. Величина спада и частота начала подъёма в примере относятся к конкретной кривой. Их можно уточнить по графику своего варианта.').webOnly();
       L5.eq('K_{рп}', '\\dfrac{K_\\Omega\\,i\\,K_{ос}}{K_{дп}}', `\\dfrac{${n(KW)}\\cdot ${n(i)}\\cdot ${n(Kos)}}{${n(Kdp)}}`, ap1.K, '');
-      L5.tex(`L(\\omega_1)=L_0-${n(ap1.drop)}=${n(ap1.L0 - ap1.drop)}\\ дБ`);
-      L5.p(`От ω<sub>1</sub> проводим прямую с наклоном −20 дБ/дек до пересечения с горизонталью на уровне минимума ${fnum(ap1.Lmin)} дБ при ω = ${fnum(ap1.wmin)} с⁻¹. Восходящий участок от 100 до 1000 с⁻¹ принимаем по примеру 5.2. При ω<sub>4</sub> = 1000 с⁻¹ асимптота переходит в горизонталь.`);
+      L5.tex(`L_{точн}(\\omega_1)=L_0-${n(ap1.drop)}=${n(ap1.L0 - ap1.drop)}\\ дБ`);
+      L5.p(`Минимум точной кривой L<sub>min</sub> = ${fnum(ap1.Lmin)} дБ задаёт высоту средней горизонтали. Слева она пересекает прямую с наклоном −20 дБ/дек при ω<sub>2</sub>. В точке пересечения уровни равны.`);
+      L5.tex('L_{min}=L_0-20\\lg\\dfrac{\\omega_2}{\\omega_1}');
       L5.eq('\\omega_2', '\\omega_1\\cdot 10^{(L_0-L_{min})/20}', `${n(1 / ap1.T1)}\\cdot 10^{(${n(ap1.L0)}-(${n(ap1.Lmin)}))/20}`, 1 / ap1.T2, 'с⁻¹');
     } else {
       if (ap1.manual) L5.p('Коэффициент передачи и частоты сопряжения заданы вручную.');
       L5.eq('K_{рп}', '', null, ap1.K, '');
+    }
+    if (ap1.T1 > ap1.T2) {
+      const w1 = 1 / ap1.T1, w2 = 1 / ap1.T2, w3 = 1 / ap1.T3;
+      const top = regAsym('id', ap1, w1), mid = regAsym('id', ap1, w2);
+      L5.p(`Проверим уровень ломаной во втором изломе. На той же частоте квадрат на точной кривой имеет ординату ${fnum(magDb(Wrp1x, w2))} дБ.`);
+      L5.eq('L_{а}(\\omega_2)', 'L_{а}(\\omega_1)-20\\lg\\dfrac{\\omega_2}{\\omega_1}', `${n(top, 6)}-20\\lg\\dfrac{${n(w2, 6)}}{${n(w1, 6)}}`, mid, 'дБ', 6);
+      if (Math.abs(mid - ap1.Lmin) < 1e-6 && w2 <= ap1.wmin && ap1.wmin <= w3) {
+        L5.p(`Средняя горизонталь проходит от ${fnum(w2)} до ${fnum(w3)} с⁻¹. При ω<sub>min</sub> = ${fnum(ap1.wmin)} с⁻¹ точная кривая касается этой горизонтали. После ω<sub>3</sub> ломаная поднимается на 20 дБ за декаду, затем при ω<sub>4</sub> = ${fnum(1/ap1.T4)} с⁻¹ переходит в горизонталь.`);
+      } else {
+        L5.p(`Средняя горизонталь проходит от ${fnum(w2)} до ${fnum(w3)} с⁻¹ на уровне ${fnum(mid)} дБ. Минимум точной кривой равен ${fnum(ap1.Lmin)} дБ при ω<sub>min</sub> = ${fnum(ap1.wmin)} с⁻¹.`);
+      }
     }
     L5.tex(`\\omega_1=${n(1 / ap1.T1)};\\quad \\omega_2=${n(1 / ap1.T2)};\\quad \\omega_3=${n(1 / ap1.T3)};\\quad \\omega_4=${n(1 / ap1.T4)}\\ с^{-1}`);
     L5.tex(`T_1=\\dfrac1{\\omega_1}=${n(ap1.T1)}\\ с;\\quad T_2=\\dfrac1{\\omega_2}=${n(ap1.T2)}\\ с;\\quad T_3=\\dfrac1{\\omega_3}=${n(ap1.T3)}\\ с;\\quad T_4=\\dfrac1{\\omega_4}=${n(ap1.T4)}\\ с`);
@@ -749,23 +764,51 @@
 
   /* ---------- аппроксимация ЛАЧХ регулятора положения ---------- */
   function magDb(sys, w) { return 20 * Math.log10(NC.C.abs(NC.freq(sys, w))); }
-  // минимум ЛАЧХ (среднечастотный «пол») на интервале [wa, wb]
-  function findMin(sys, wa, wb) {
+  // Вершины ломаной и её уровень по множителям синтезированной ПФ.
+  function regBreaks(kind, a) {
+    return (kind === 'pid' ? [a.T1, a.T2, a.T3] : [a.T1, a.T2, a.T3, a.T4]).map(t => 1 / t);
+  }
+  function regAsym(kind, a, w) {
+    const mx = x => Math.max(1, x);
+    const gain = kind === 'pid' ? a.K * mx(w * a.T1) * mx(w * a.T2) / (w * a.T1 * mx(w * a.T3))
+      : a.K * mx(w * a.T2) * mx(w * a.T3) / (mx(w * a.T1) * mx(w * a.T4));
+    return 20 * Math.log10(gain);
+  }
+  function bodeCheck(report, kind, a, sys) {
+    const br = regBreaks(kind, a);
+    const rows = br.map((w, j) => [w, 'ω<sub>' + (j + 1) + '</sub>']);
+    rows.push([a.wmin, 'Минимум кривой']);
+    rows.sort(([u], [v]) => u - v);
+    report.table(['Точка', 'ω, с⁻¹', 'Точная ЛАЧХ, дБ', 'Ломаная, дБ'],
+      rows.map(([w, label]) => [label, fnum(w, 6), fnum(magDb(sys, w), 5), fnum(regAsym(kind, a, w), 5)]),
+      'Уровни точной ЛАЧХ и асимптот на выбранных частотах').webOnly();
+  }
+  // Минимум на логарифмической сетке с последующим уточнением.
+  function findMin(fn, wa, wb) {
     const ws = NC.logspace(Math.log10(wa), Math.log10(wb), 1200);
     let best = { L: Infinity, w: wa };
-    for (const w of ws) { const L = magDb(sys, w); if (L < best.L) best = { L, w }; }
+    for (const w of ws) { const L = fn(w); if (L < best.L) best = { L, w }; }
     // уточнение золотым сечением в лог. масштабе
-    let a = Math.log(Math.max(wa, best.w / 1.02)), b = Math.log(Math.min(wb, best.w * 1.02));
-    for (let k = 0; k < 60; k++) { const m1 = a + (b - a) * 0.382, m2 = a + (b - a) * 0.618; if (magDb(sys, Math.exp(m1)) < magDb(sys, Math.exp(m2))) b = m2; else a = m1; }
-    const w = Math.exp((a + b) / 2); return { w, L: magDb(sys, w) };
+    return refineMin(fn, Math.max(wa, best.w / 1.02), Math.min(wb, best.w * 1.02));
+  }
+  function refineMin(fn, wa, wb) {
+    let a = Math.log(wa), b = Math.log(wb);
+    for (let k = 0; k < 60; k++) { const m1 = a + (b - a) * 0.382, m2 = a + (b - a) * 0.618; if (fn(Math.exp(m1)) < fn(Math.exp(m2))) b = m2; else a = m1; }
+    const w = Math.exp((a + b) / 2); return { w, L: fn(w) };
   }
   // Частоты из примеров 5.1 и 5.2 (с. 104, 112) приняты как настройка
   // по умолчанию. N в ЛР3 относится только к регулятору скорости.
   const W_RISE = 100, W_LIMIT = 1000;
+  // Дополнительное графическое построение для своего варианта.
+  // В координатах (lg ω, L) прямая +20 касается снизу растущей ветви.
+  function riseTangent(sys, a) {
+    const b = findMin(w => magDb(sys, w) - 20 * Math.log10(w), a.wmin, W_LIMIT);
+    return { rise: 10 ** ((a.Lmin - b.L) / 20), contact: b.w };
+  }
   function approxPID(Wx, P) {
     const wref = 1, Lref = magDb(Wx, wref);
     const KI = 10 ** (Lref / 20);  // (5.15) при ω = 1 с⁻¹
-    const mn = findMin(Wx, wref, W_RISE);
+    const mn = findMin(w => magDb(Wx, w), wref, W_LIMIT);
     const K = 10 ** (mn.L / 20);
     const auto = { K, T1: K / KI, T2: 1 / W_RISE, T3: 1 / W_LIMIT, wref, Lref, Lmin: mn.L, wmin: mn.w, KI };
     if (P.lr5mode === 'manual' && P.pid) return { ...auto, ...P.pid, KI: P.pid.K / P.pid.T1, manual: true, auto };
@@ -773,7 +816,7 @@
   }
   function approxID(Wx, T1zh, K, P) {
     const L0 = 20 * Math.log10(K), wref = Math.min(0.01, 0.1 / T1zh);
-    const mn = findMin(Wx, wref, W_RISE);
+    const mn = findMin(w => magDb(Wx, w), wref, W_LIMIT);
     // На рис. 5.9 уровень первого отсчёта у излома 35,1 при плато 36,6 дБ.
     // Это ориентир для графического выбора, а не универсальная формула.
     const drop = Math.max(0, Math.min(1.5, (L0 - mn.L) / 2));
@@ -933,7 +976,11 @@
     const stable = NC.roots(closed.den).every(([re, im]) => Number.isFinite(re) && Number.isFinite(im) && re < 0);
     if (!stable) return { ...result, stable, Mfact: NaN, errSteady: NaN };
 
-    const Mfact = NC.resonancePeak(w => NC.freq(closed, w), NC.dcgain(closed)).M;
+    const dc = Math.abs(NC.dcgain(closed));
+    const peak = NC.resonancePeak(w => NC.freq(closed, w), dc);
+    // Вблизи границы устойчивости максимум может лежать между узлами сетки.
+    const refined = refineMin(w => -NC.C.abs(NC.freq(closed, w)) / dc, peak.wM / 1.005, peak.wM * 1.005);
+    const Mfact = Math.max(1, peak.M, -refined.L);
     // W = N/D, задание q/s^(ν+1). После сокращения s^ν в D теорема
     // о конечном значении даёт Δαуст = q · [D/s^ν](0) / [N+D](0).
     const nu = pid ? 2 : 1;
@@ -941,6 +988,6 @@
     return { ...result, stable, Mfact, errSteady };
   }
 
-  const api = { compute, defaults, fromVariant, fnum, fdec, fauto, n, m, mvec, mmat, simLR2, simSpeed, simPos, polyTex, tfTex, evalMotor, step };
+  const api = { compute, defaults, fromVariant, fnum, fdec, fauto, n, m, mvec, mmat, simLR2, simSpeed, simPos, polyTex, tfTex, evalMotor, step, regAsym, regBreaks, riseTangent };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.LABS = api;
 })(typeof window !== 'undefined' ? window : globalThis);
