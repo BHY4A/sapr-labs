@@ -274,6 +274,29 @@
     for (let i = 0; i < n; i++) { Ad.push(E[i].slice(0, n)); Bd.push([E[i][n]]); }
     return { A: Ad, B: Bd, C: ss.C, D: ss.D, T };
   }
+  // Эквивалент звена с экстраполятором нулевого порядка в переменной
+  // p = (2/T)(z−1)/(z+1). Сначала c2d, затем обратная подстановка Тастина
+  // в матрицах состояния, чтобы не вычитать близкие коэффициенты при z ≈ 1.
+  function zohEquivalent(sys, T) {
+    const ss = c2dzoh(tf2ss(sys.num, sys.den), T);
+    const n = ss.A.length, I = eye(n), h = T / 2;
+    const rhs = madd(ss.A, I, -1).map((row, i) => row.concat(ss.B[i]));
+    const Z = mscale(solve(madd(ss.A, I), rhs), 1/h);
+    const A = Z.map(row => row.slice(0,n)), B = Z.map(row => [row[n]]);
+    // G(z) = D + (1−hp) C (pI−A)^−1 B.
+    // Рекурсия Фаддеева — Леверье для det(pI−A) и присоединённой матрицы.
+    const den = [1], num = [];
+    let X = I;
+    for (let k = 1; k <= n; k++) {
+      num.push(matmul(ss.C, matmul(X, B))[0][0]);
+      const Y = matmul(A, X);
+      const coef = -Y.reduce((sum, row, i) => sum + row[i], 0) / k;
+      den.push(coef);
+      X = madd(Y, I, coef);
+    }
+    if (sys.den.at(-1) === 0) den[n] = 0; // интегратор сохраняется точно
+    return tf(padd(conv([-h, 1], num), pscale(den, ss.D[0][0])), den);
+  }
   /* частотная характеристика ss в точке комплексной переменной z: C (zI-A)^-1 B + D */
   function ssEval(ss, z) {
     const n = ss.A.length;
@@ -339,7 +362,10 @@
     let dt = dt0;
     const periods = B.filter(b => b.type === 'dss' || b.type === 'zoh').map(b => b.T);
     if (periods.length) { const Tm = Math.min(...periods); const k = Math.max(1, Math.ceil(Tm / dt - 1e-9)); dt = Tm / k; }
-    const nsteps = Math.round(Tend / dt);
+    // В непрерывной модели подстраиваем шаг так, чтобы попасть в конец
+    // интервала. В цифровой модели сохраняем привязку к тактам контроллера.
+    const nsteps = periods.length ? Math.round(Tend / dt) : Math.ceil(Tend / dt);
+    if (!periods.length && nsteps) dt = Tend / nsteps;
     const recEvery = Math.max(1, Math.floor(nsteps / (opts.points || 3000)));
     // порядок алгебраических вычислений
     function order(sampleSet) {
@@ -405,8 +431,8 @@
           for (let i = 0; i < b.x.length; i++) { let s = b.B[i][0] * u; for (let j = 0; j < b.x.length; j++) s += b.A[i][j] * b.x[j]; xn.push(s); }
           b.x = xn;
         }
-      } else if (k % recEvery === 0) evalSig(x, t, ordNormal, false);
-      if (k % recEvery === 0) { out.t.push(t); for (let r = 0; r < rec.length; r++) out[rec[r]].push(v[recIdx[r]]); }
+      } else if (k % recEvery === 0 || k === nsteps) evalSig(x, t, ordNormal, false);
+      if (k % recEvery === 0 || k === nsteps) { out.t.push(t); for (let r = 0; r < rec.length; r++) out[rec[r]].push(v[recIdx[r]]); }
       if (k === nsteps) break;
       deriv(x, t, k1);
       for (let i = 0; i < nx; i++) xt[i] = x[i] + 0.5 * dt * k1[i]; deriv(xt, t + dt / 2, k2);
@@ -493,6 +519,6 @@
   }
 
   const api = { trim, conv, padd, pscale, polyval, convMany, ppow, C, cpolyval, roots, tf, series, parallel, feedback, tfdiv, freq, dcgain, minreal, polyFromRoots,
-    logspace, bodeData, margins, resonancePeak, bilinear, tf2ss, matmul, eye, expm, c2dzoh, ssEval, simulate, stepInfo, nelderMead, nearestInSeries, nearestInList, solve };
+    logspace, bodeData, margins, resonancePeak, bilinear, tf2ss, matmul, eye, expm, c2dzoh, zohEquivalent, ssEval, simulate, stepInfo, nelderMead, nearestInSeries, nearestInList, solve };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.NC = api;
 })(typeof window !== 'undefined' ? window : globalThis);

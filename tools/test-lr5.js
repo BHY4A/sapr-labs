@@ -7,7 +7,7 @@ const G = require('../js/matlab');
 const D = require('../js/data');
 const db = x => 20 * Math.log10(x);
 const close = (x, y, msg) => assert.ok(Math.abs(x - y) < 1e-8, msg + ' (' + x + ' вместо ' + y + ')');
-const exceed = { pid: 0, id: 0 };
+const headroom = { pid: Infinity, id: Infinity, pid6: Infinity, id6: Infinity };
 
 // Независимо от отрисовки восстанавливаем уровни по наклонам рисунков 5.2 и 5.9.
 // Сверяем с произведением модулей асимптотических множителей регулятора.
@@ -29,8 +29,16 @@ function verifyBode(kind, a, sys, msg) {
     h += slopes[k]*Math.log10(v/u);
     close(level(v), h, msg);
   }
+  // Минимум задаёт исходную оценку. После подбора по M он может
+  // не лежать на средней горизонтали окончательного регулятора.
+  close(a.Lmin, exact(a.wmin), msg);
+  assert.ok(a.b0 < a.wmin && a.wmin < 100, msg);
   assert.ok(br.at(-3) < a.wmin && a.wmin < br.at(-2), msg);
-  close(level(a.wmin), exact(a.wmin), msg);
+  if (!a.adjusted) {
+    close(level(a.wmin), exact(a.wmin), msg);
+    close(br.at(-2), 100, msg);
+  }
+  close(level(br.at(-3)), a.Lmin + db(a.b0 / br.at(-3)), msg);
   assert.ok(exact(a.wmin*.999) > a.Lmin && exact(a.wmin*1.001) > a.Lmin, msg);
   const { rise, contact } = L.riseTangent(sys, a);
   assert.ok(a.wmin < rise && rise < contact && contact < br.at(-1), msg);
@@ -73,11 +81,16 @@ for (const { no } of D.variants) {
   }
   close(z.gap1, db(Math.SQRT2), msg);
   close(z.gap2, db(Math.SQRT2), msg);
-  assert.deepEqual([ap2.wref, ap2.T2, ap2.T3, ap1.T3, ap1.T4], [1, 0.01, 0.001, 0.01, 0.001]);
+  close(1 / T1zh1, z.wx, msg);
+  assert.ok(R.lr3.Trc3 > 0 && R.lr3.Trc3 <= R.lr3.Trc2 / P.Nr, msg);
+  close(R.lr3.Trc3, R.lr3.Trc2/(P.Nr * R.lr3.trcFactor), msg);
+  assert.deepEqual([ap2.wref, ap2.T3, ap1.T4], [1, 0.001, 0.001]);
+  assert.ok(ap1.feasible && ap2.feasible && !ap1.manual && !ap2.manual, msg);
   assert.ok(ap2.T1 > ap2.T2 && ap1.T1 > ap1.T2 && ap1.T2 > ap1.T3, msg);
   close(ap2.K / ap2.T1, NC.C.abs(NC.freq(Wrp2x, 1)), msg);
-  close(db(ap2.K), ap2.Lmin, msg);
-  close(db(ap1.K * ap1.T2 / ap1.T1), ap1.Lmin, msg);
+  close(db(ap2.KI/ap2.b0), ap2.Lmin, msg);
+  close(db(ap1.K/(ap1.T1*ap1.b0)), ap1.Lmin, msg);
+  close(ap1.K, KW * R.lr1.i * R.lr1.Kos / R.lr5.Kdp, msg);
   close(db(NC.C.abs(NC.freq(Wrp1x, 1/ap1.T1))), ap1.L0 - 1.5, msg);
   verifyBode('pid', ap2, Wrp2x, msg);
   verifyBode('id', ap1, Wrp1x, msg);
@@ -85,37 +98,75 @@ for (const { no } of D.variants) {
   assert.deepEqual([figs[0], figs[1], figs[5]], ['lr5_zh', 'lr5_bode_pid', 'lr5_bode_id']);
   const matlab = G.lr5(R);
   assert.match(matlab, /wk = Emax_deg\/Wmax_deg/);
-  assert.match(matlab, /wb1 = \[100 1000\]/);
-  assert.match(matlab, /wb2 = \[100 1000\]/);
+  assert.match(matlab, /T4i = 1\/1000;/);
+  assert.match(matlab, /T3 = 1\/1000;/);
+  assert.match(matlab, /ep_tune\(sys8, KI, 0, b02, Mk\)/);
+  assert.match(matlab, /ep_tune\(sys8, Krp1, w1i, b01, Mk\)/);
+  assert.match(matlab, /function \[b, r\] = ep_tune/);
+  assert.match(matlab, /T1zh = KW\/Ke;/);
+  assert.ok(G.lr3(R).includes(`trcFactor = ${R.lr3.trcFactor};`), msg);
+  assert.match(G.lr3(R), /Trc3 = Trc2\/\(N\*trcFactor\);/);
   assert.doesNotMatch(matlab, /undefined|Infinity/);
+  const file6 = G.lr6(R);
+  assert.match(file6, /Mfact2 = ep_digital_M\(/);
+  assert.match(file6, /Mfact1 = ep_digital_M\(/);
+  assert.match(file6, /function Mfact = ep_digital_M/);
+  assert.doesNotMatch(file6, /undefined|Infinity/);
+  assert.equal(P.T0, 0.001);
+  assert.equal(P.M, D.variants[no-1].M);
+  assert.ok(D.caps.some(v => v*1e-6 === R.lr1.Cf), msg);
+  // Независимая сверка с откликом дискретных матриц в плоскости z.
+  const path = NC.series(R.lr3.Wtp, R.lr3.Wdv, NC.tf([R.lr5.Kdp], [R.lr1.i, 0]));
+  const pos = NC.c2dzoh(NC.tf2ss(path.num, path.den), P.T0);
   for (const kind of ['pid', 'id']) {
+    const digital = kind === 'pid' ? R.lr6.q62 : R.lr6.q61;
+    assert.ok(digital.stable && digital.Mfact >= 1 && digital.Mfact <= P.M, msg + ' ЛР6 ' + kind);
+    headroom[kind + '6'] = Math.min(headroom[kind + '6'], P.M - digital.Mfact);
+    const ss = kind === 'pid' ? R.lr6.ss62 : R.lr6.ss61;
+    const { add, div, mul, abs } = NC.C;
+    for (const w of NC.logspace(0, 4, 60)) {
+      const z = div([1,w*P.T0/2], [1,-w*P.T0/2]);
+      const speed = NC.ssEval(R.lr4.ss4,z);
+      const drive = div(mul(speed, NC.ssEval(pos,z)), add([1,0],mul(speed, NC.ssEval(R.lr4.Gd,z))));
+      const loop = mul(drive, NC.ssEval(ss,z));
+      const mag = abs(div(loop,add([1,0],loop)));
+      assert.ok(Math.abs(mag - abs(NC.freq(digital.closed,w))) < 1e-6 && mag <= digital.Mfact + 1e-6, msg);
+    }
     const r = L.simPos(R, kind, false);
     assert.ok(r.stable && Number.isFinite(r.Mfact) && r.Mfact >= 1, msg + ' ' + kind);
     const scale = (P.deg57 ? 57 : 180 / Math.PI) * 60;
     const err = r.errSteady * scale;
     assert.ok(err > 0 && err <= (kind === 'pid' ? P.dAE : P.dAW), msg);
     if (kind === 'id') close(err, P.dAW / Math.SQRT2, msg);
-    if (r.Mfact > P.M) exceed[kind]++;
+    close(r.s2.t.at(-1), 4, msg);
+    assert.ok(Math.abs(r.errEnd) * scale <= (kind === 'pid' ? P.dAE : P.dAW), msg);
+    assert.ok(r.Mfact <= P.M, `${msg} ${kind} M=${r.Mfact} > ${P.M}`);
+    headroom[kind] = Math.min(headroom[kind], P.M - r.Mfact);
+    const a = kind === 'pid' ? ap2 : ap1;
+    close(r.Mfact, a.adjusted ? a.fittedM : a.initialM, msg);
+    // Восстанавливаем W по отдельным звеньям. Проверяем, что ни одна
+    // частота на независимой сетке не даёт максимум выше найденного.
+    for (const w of NC.logspace(-4, 6, 4097)) {
+      const t = T => [1, w*T];
+      const den = kind === 'pid' ? NC.C.mul([0,w*a.T1],t(a.T3)) : NC.C.mul(t(a.T1),t(a.T4));
+      const num = NC.C.mul(t(kind === 'pid' ? a.T1 : a.T3),t(a.T2));
+      const reg = NC.C.mul([a.K,0], NC.C.div(num,den));
+      const [x,y] = NC.C.mul(reg, NC.freq(R.lr5.Wn5,w));
+      const mag = Math.hypot(x,y) / Math.hypot(1+x,y);
+      assert.ok(mag <= r.Mfact + 1e-8, msg);
+    }
   }
 }
 
 const calc = (v, changes) => L.compute(Object.assign(L.fromVariant(v), changes));
-// Вариант 44 без округления i. Отдельно проверяем предложенное ω₂ = ωmin.
-const base44 = calc(44, { roundGear: false });
-const reg = base44.lr5.ap1;
-close(1/reg.T1, 0.325145485, 'ω₁');
-close(1/reg.T2, 4.375087209, 'ω₂');
-close(reg.L0, 38.52836943, 'L₀');
-close(reg.Lmin, 15.95018970, 'Lmin');
-assert.ok(Math.abs(reg.wmin - 45.61065) < 0.0001);
-const suggested = calc(44, { roundGear: false, lr5mode: 'manual', idr: {
+// Не скрываем превышения M при ручном выборе параметров.
+const base = calc(1, {}), reg = base.lr5.ap1;
+const shifted = calc(1, { lr5mode: 'manual', idr: {
   K: reg.K, T1: 10**((reg.L0 - reg.Lmin)/20)/reg.wmin, T2: 1/reg.wmin, T3: .01, T4: .001
 } });
-const standard = L.simPos(base44, 'id', false), shifted = L.simPos(suggested, 'id', false);
-assert.ok(Math.abs(standard.Mfact - 1.16626) < 0.0001 && standard.Mfact < base44.P.M);
-assert.ok(Math.abs(shifted.Mfact - 22.2671) < 0.001 && shifted.Mfact > base44.P.M);
-assert.ok(standard.info.sigma < 19 && shifted.info.sigma > 96);
-assert.match(G.lr5(suggested), /Lmin1, wm1/);
+const manualSim = L.simPos(shifted, 'id', false);
+assert.ok(!manualSim.stable || manualSim.Mfact > shifted.P.M);
+assert.match(G.lr5(shifted), /Lmin1, wm1/);
 console.log('Максимальные модули расхождений на сетке до 1000 с⁻¹, дБ', stats);
 const v1 = calc(1, { Nr: 5 }).lr5;
 close(v1.wk, 0.6, 'Частота задания');
@@ -135,6 +186,7 @@ const manual = calc(9, { lr5mode: 'manual', idr: { K: 33, T1: 1, T2: 0.2, T3: 0.
 assert.equal(manual.lr5.ap1.T4, 0.0001);
 assert.deepEqual(manual.lr5.ap2, v9.lr5.ap2);
 assert.match(G.lr5(manual), /T4i = 0\.0001;/);
-assert.match(G.lr6(v9), /T1zh = min\(max\(/);
+assert.doesNotMatch(G.lr5(manual), /ep_tune\(sys8, Krp1/);
+assert.match(G.lr6(v9), /T1zh = KW\/Ke;/);
 assert.match(G.lr6(forced), /T1zh = 2;/);
-console.log('ЛР5: проверено 222 варианта, 444 устойчивых контура. M выше заданного:', exceed);
+console.log('ЛР5 и ЛР6: проверено 222 варианта, 888 устойчивых контуров. Минимальный запас по M', headroom);

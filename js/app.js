@@ -198,7 +198,7 @@
     ['gamma', 'γ', 'Угол отпирания', 'град'], ['kId', 'I<sub>d,гр</sub>/I<sub>ном</sub>', 'Граничный ток (0,1…0,2)', ''],
     ['p1', 'p<sub>(1)</sub>%', 'Допустимая 1-я гармоника', '%'], ['KI', 'K<sub>I</sub>', 'Перегрузка по току', ''],
     ['Kv', 'K<sub>в</sub>', 'Коэф. среднего тока вентиля', ''], ['Rd1', 'R<sub>д1</sub>', 'Резистор делителя', 'Ом'],
-    ['Tf0', 'T<sub>ф</sub>', 'Предварительная Tф', 'с'], ['Nr', 'N', 'Отношение Tрс2/Tрс3', ''],
+    ['Tf0', 'T<sub>ф</sub>', 'Предварительная Tф', 'с'], ['Nr', 'N', 'Минимальное отношение Tрс2/Tрс3', ''],
     ['T0', 'T<sub>0</sub>', 'Период квантования', 'с'], ['T1zh', 'T<sub>1ж</sub>', 'Для ν = 1 («auto» или число)', 'с']
   ];
   function fld(key, sym, label, unit, val, changed, hint) {
@@ -449,7 +449,7 @@
             ${optRow('Перевод градусов в радианы', 'Для Ω<sub>max</sub>, ε<sub>max</sub>, α<sub>max</sub> и пересчёта ошибок в угловые минуты.', seg('P', 'deg57', P.deg57 ? 57 : 0, [[0, 'Точно, ×π/180'], [57, 'Делением на 57']], 'num'))}
             ${optRow('Промежуточные параметры', 'c, T<sub>м</sub>, T<sub>э</sub>, T<sub>тп</sub>, K<sub>ос</sub>, T<sub>ф</sub>… — до 0,001; параметры регуляторов — до 3 значащих цифр.', seg('P', 'roundManual', !!P.roundManual, [[false, 'Полная точность'], [true, 'Округлять']], 'bool'))}
             ${optRow('Состав работ', 'По методичке набор работ зависит от двигателя: при T<sub>м</sub> ≥ 4T<sub>э</sub> выполняются ЛР 1, 2, 3, 5 (аналоговые регуляторы), при T<sub>м</sub> < 4T<sub>э</sub> — ЛР 1, 2, 4, 6 (цифровые). Ненужные работы скрываются из меню, отчётов и архива.', seg('P', 'allLabs', !!P.allLabs, [[false, 'По типу двигателя'], [true, 'Все шесть работ']], 'bool'))}
-            ${optRow('Постоянная T<sub>1ж</sub> желаемой ЛАЧХ (ν = 1)', 'В примере 5.2 принято 2 с. Автоподбор учитывает разделение частот по (5.9) и полосу контура скорости. Для запаса 3 дБ над границей значение ограничено сверху отношением K<sub>Ω</sub>/K<sub>ε</sub>. Выбор 2 с или ввод своего значения в «Константах методики» отключает подбор.', seg('P', 'T1zh', P.T1zh === 'auto' || P.T1zh === '' || P.T1zh == null ? 'auto' : String(P.T1zh), [['auto', 'Подбирать (рекомендуется)'], ['2', '2 с, как в методичке']], 'str'))}
+            ${optRow('Постоянная T<sub>1ж</sub> желаемой ЛАЧХ (ν = 1)', 'В примере 5.2 принято 2 с. В автоматическом режиме T<sub>1ж</sub> = K<sub>Ω</sub>/K<sub>ε</sub>. Первый излом совпадает с пересечением границ, сохраняется запас 3 дБ. Разделение частот проверяется по (5.9). Выбор 2 с или ввод своего значения в «Константах методики» отключает подбор.', seg('P', 'T1zh', P.T1zh === 'auto' || P.T1zh === '' || P.T1zh == null ? 'auto' : String(P.T1zh), [['auto', 'Подбирать (рекомендуется)'], ['2', '2 с, как в методичке']], 'str'))}
             ${optRow('Передаточное число редуктора', 'В примерах методички округляется до целого: i = 69, i = 882.', seg('P', 'roundGear', !!P.roundGear, [[false, 'Как рассчитано'], [true, 'До целого']], 'bool'))}
           </div>
           <details class="adv"><summary>Константы методики (ТП, датчики, регуляторы)</summary><div class="in"><div class="form-grid">${ADV.map(f => fld(f[0], f[1], f[2], f[3], P[f[0]], +L.defaults()[f[0]] !== +P[f[0]] && !(f[0] === 'T1zh' && P.T1zh === 'auto'))).join('')}</div>
@@ -714,12 +714,15 @@
     const a = kind === 'pid' ? S.R.lr5.ap2 : S.R.lr5.ap1;
     const ws = L.regBreaks(kind, a);
     const sys = kind === 'pid' ? S.R.lr5.Wrp2x : S.R.lr5.Wrp1x;
-    const t = !a.manual && L.riseTangent(sys, a);
+    const t = !a.manual && !a.adjusted && L.riseTangent(sys, a);
     const fit = t && t.rise > a.wmin && t.rise < t.contact && t.contact < ws[ws.length - 1];
     const f = (k, lab, v) => `<div class="fld"><label for="ap-${kind}-${k}"><span>${lab}</span></label><input id="ap-${kind}-${k}" inputmode="decimal" value="${String(+v.toPrecision(5)).replace(".", ",")}"></div>`;
+    const choice = a.manual ? 'Параметры заданы вручную. Проверьте M по результатам моделирования.'
+      : a.adjusted ? `После уточнения по M подъём начинается при ${fnum(ws[ws.length - 2])} с⁻¹ и заканчивается при 1000 с⁻¹. Уровень средней горизонтали может отличаться от минимума.`
+      : 'Начало и конец подъёма взяты из примеров на с. 104 и 112 (100 и 1000 с⁻¹).';
     return `<div class="approx"><h4>Параметры аппроксимации ЛАЧХ ${kind === 'pid' ? '(ПИД)' : '(интегро-дифференцирующий)'}</h4>
-      <p>Квадраты показывают отсчёты на точной кривой. Пунктир связывает их с изломами. Минимум кривой при ω<sub>min</sub> = ${fnum(a.wmin)} с⁻¹ задаёт высоту средней горизонтали в автоматическом режиме.</p>
-      <p>${a.manual ? 'Параметры заданы вручную.' : 'Взяты частоты 100 и 1000 с⁻¹ из примеров на с. 104 и 112.'}${fit ? ' Если провести прямую +20 дБ/дек по касательной при ' + fnum(t.contact) + ' с⁻¹, подъём начнётся при ' + fnum(t.rise) + ' с⁻¹.' : ''}</p>
+      <p>Квадраты показывают отсчёты на точной кривой. Пунктир связывает их с изломами. Минимум точной кривой равен ${fnum(a.Lmin)} дБ при ω<sub>min</sub> = ${fnum(a.wmin)} с⁻¹.</p>
+      <p>${choice}${fit ? ' Если провести прямую +20 дБ/дек по касательной при ' + fnum(t.contact) + ' с⁻¹, подъём начнётся при ' + fnum(t.rise) + ' с⁻¹.' : ''}</p>
       <div class="form-grid">${f('K', 'K<sub>рп</sub>', a.K)}${ws.map((w, k) => f('w' + (k + 1), 'ω<sub>' + (k + 1) + '</sub>, с⁻¹', w)).join('')}</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" data-apply="${kind}">Применить</button>
         ${kind === 'id' && a.drop ? '<button class="btn sm ghost" data-pair title="Вычислить ω₁ по введённым ω₂ и Kрп с сохранением уровня минимума">Найти ω₁ по ω₂ и L<sub>min</sub></button>' : ''}
@@ -987,12 +990,13 @@
       ['Перерегулирование σ, %', fnum(r.info.sigma, 3), ''],
       ['Время регулирования (5 %), с', fnum(r.info.ts, 3), ''],
       ['Число колебаний N', r.info.N, ''],
-      [kind === 'pid' ? 'Ошибка при ε<sub>max</sub>t²/2 через 4 с' : 'Ошибка при Ω<sub>max</sub>t через 4 с', err(r.errEnd), r.stable == null ? 'Допуск ' + spec + '′' : ''],
+      [kind === 'pid' ? 'Ошибка при ε<sub>max</sub>t²/2 через 4 с' : 'Ошибка при Ω<sub>max</sub>t через 4 с', err(r.errEnd), r.errSteady == null ? 'Допуск ' + spec + '′' : ''],
       ['Моментная составляющая Δα<sup>м</sup> через 4 с', err(r.mcEnd), '']];
-    if (r.stable === false) return [['Устойчивость по полюсам', 'Не подтверждена', ''], ...rows.slice(3)];
+    if (r.stable === false) return [['Устойчивость замкнутого контура', 'Не подтверждена', ''], ...rows.slice(3)];
     if (r.stable) {
-      rows.splice(1, 0, ['Показатель колебательности M', fnum(r.Mfact, 4), 'Задано ' + fnum(P.M) +
-        (r.Mfact > P.M ? ' <span class="pill bad">выше заданного</span>' : '')]);
+      rows.splice(1, 0, ['Показатель колебательности M', fnum(r.Mfact, 7), 'Задано ' + fnum(P.M) +
+        (r.Mfact > P.M ? ' <span class="pill bad">выше заданного</span>' : ' <span class="pill ok">выполнено</span>')]);
+      if (r.errSteady == null) return rows;
       rows.push(['Установившаяся ошибка по заданию', err(r.errSteady), '≤ ' + spec + '′ ' +
         (Math.abs(am(r.errSteady)) <= spec ? '<span class="pill ok">выполнено</span>' : '<span class="pill bad">не выполнено</span>')]);
     }
@@ -1080,7 +1084,7 @@
       case 'lr3': return [f('LR3/lr3_raschet.m', 'Регулятор скорости, ЛЧХ sys5 с запасами, переходные процессы, RC-элементы', () => G.lr3(R)), f('LR3/lr3_model.m', 'Модель Simulink рис. 3.10: Ω(t) по заданию и по моменту', () => G.lr3model(R))];
       case 'lr4': return [f('LR4/lr4_raschet.m', 'bilinear, tf2ss, ЛПЧХ и АФЧХ (c2d + d2c tustin), реакция регулятора', () => G.lr4(R)), f('LR4/lr4_model.m', 'Модель Simulink рис. 4.7 с блоком Discrete State-Space', () => G.lr4model(R)), f('LR4/PLC_PRG.st', 'Программа цифрового регулятора скорости для CoDeSys (ПЛК154)', () => R.lr4.st4, 'st')];
       case 'lr5': return [f('LR5/lr5_raschet.m', 'Желаемые ЛАЧХ, Wрп = Wж/Wн, аппроксимация, проверка (ν = 2 и ν = 1)', () => G.lr5(R)), f('LR5/lr5_model_pid.m', 'Модель Simulink рис. 5.5 (ПИД-РП): 3 опыта — шаг, εmax·t²/2, момент', () => G.lr5model(R, 'pid')), f('LR5/lr5_model_id.m', 'Модель Simulink рис. 5.10 (интегро-дифференцирующий РП)', () => G.lr5model(R, 'id'))];
-      case 'lr6': return [f('LR6/lr6_raschet.m', 'Аналитический синтез: minreal, bilinear, tf2ss (ν = 2 и ν = 1)', () => G.lr6(R)), f('LR6/lr6_model_pid.m', 'Модель Simulink рис. 6.1: цифровые РП и РС', () => G.lr6model(R, 'pid')), f('LR6/lr6_model_id.m', 'Модель Simulink рис. 6.5', () => G.lr6model(R, 'id')), f('LR6/PLC_PRG_RP2.st', 'CoDeSys: цифровой ПИД-регулятор положения (ν = 2)', () => R.lr6.st62, 'st'), f('LR6/PLC_PRG_RP1.st', 'CoDeSys: цифровой регулятор положения (ν = 1)', () => R.lr6.st61, 'st')];
+      case 'lr6': return [f('LR6/lr6_raschet.m', 'Аналитический синтез и проверка M цифровых контуров (ν = 2 и ν = 1)', () => G.lr6(R)), f('LR6/lr6_model_pid.m', 'Модель Simulink рис. 6.1: цифровые РП и РС', () => G.lr6model(R, 'pid')), f('LR6/lr6_model_id.m', 'Модель Simulink рис. 6.5', () => G.lr6model(R, 'id')), f('LR6/PLC_PRG_RP2.st', 'CoDeSys: цифровой ПИД-регулятор положения (ν = 2)', () => R.lr6.st62, 'st'), f('LR6/PLC_PRG_RP1.st', 'CoDeSys: цифровой регулятор положения (ν = 1)', () => R.lr6.st61, 'st')];
     }
     return [];
   }

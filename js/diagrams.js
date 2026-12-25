@@ -169,7 +169,7 @@
       x += 12 + 34;
       const w = Math.max(poly([l3.Trc2, 1]).length, poly([l3.Trc3, 1]).length) * 6.9 + 18;
       d.blk('Transfer Fcn', 'tf', x + w / 2, y, { num: poly([l3.Trc2, 1]), den: poly([l3.Trc3, 1]) }, { Numerator: 'mat2str([Trc2 1], 10)', Denominator: 'mat2str([Trc3 1], 10)' },
-        TF('дифференциальная часть (Tрс2 s+1)/(Tрс3 s+1)', [l3.Trc2, 1], [l3.Trc3, 1], 'Tрс2 = ' + fc(l3.Trc2) + ' с', 'Tрс3 = Tрс2/N = ' + fc(l3.Trc3) + ' с'));
+        TF('дифференциальная часть (Tрс2 s+1)/(Tрс3 s+1)', [l3.Trc2, 1], [l3.Trc3, 1], 'Tрс2 = ' + fc(l3.Trc2) + ' с', 'Tрс3 = ' + fc(l3.Trc3) + ' с ≤ Tрс2/N'));
       d.ln('Sum', 1, 'Gain', 1);
       d.ln('Sum', 1, 'Transfer Fcn1', 1, { from: [xe, y], via: [[xe, y + 62]] });
       d.ln('Gain', 1, 'Sum1', 1);

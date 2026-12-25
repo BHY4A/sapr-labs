@@ -6,7 +6,11 @@
 (function (root) {
   'use strict';
   const LABS = root.LABS || (typeof require !== 'undefined' ? require('./labs.js') : null);
-  const m = LABS.m, mvec = LABS.mvec, mmat = LABS.mmat;
+  const m = LABS.m;
+  // Для цифровых регуляторов сохраняем исходные double. Округление матрицы
+  // A сдвигает полюс интегратора от z = 1 и меняет установившуюся ошибку.
+  const mvec = v => '[' + v.join(' ') + ']';
+  const mmat = a => '[' + a.map(v => v.join(' ')).join('; ') + ']';
 
   function header(title, R, noFigs) {
     return `%% ${title}
@@ -75,14 +79,15 @@ Kdp  = ${m(o.Kvt)};   % коэффициент передачи ВТ (датчи
 Uz   = ${m(P.Uz)};    % задающее напряжение контура скорости, В
 `;
   }
-  function regParams(R) {
+  function regParams(R, withValues = true) {
     const l3 = R.lr3, o = R.lr1;
-    let s = `
+    const mr = l3.keepPrecision ? String : m;
+    let s = withValues ? `
 %% Регулятор скорости (ЛР №3, настройка на оптимум по модулю)
-Trc1 = ${m(l3.Trc1)}; Trc2 = ${m(l3.Trc2)}; Trc3 = ${m(l3.Trc3)};
-TS   = ${m(l3.TS)};   % суммарная малая постоянная времени КС, с
-Krc  = ${m(l3.Krc)};
-`;
+${l3.keepPrecision ? '% Сохранена полная точность параметров регулятора скорости для проверки M в ЛР5 и ЛР6.\n' : ''}Trc1 = ${mr(l3.Trc1)}; Trc2 = ${mr(l3.Trc2)}; Trc3 = ${mr(l3.Trc3)};
+TS   = ${mr(l3.TS)};   % суммарная малая постоянная времени КС, с
+Krc  = ${mr(l3.Krc)};
+` : '';
     if (o.caseA) s += `num_rc = [Krc*Trc1*Trc2 (Trc1+Trc2)*Krc Krc];
 den_rc = [Trc1*Trc3 Trc1 0];
 `;
@@ -120,6 +125,33 @@ end
 
   /* ---------- разметка графиков: локальные функции MATLAB, дописываются в конец скрипта ---------- */
   const PLOT_HELPERS = {
+    ep_digital_M: String.raw`
+function Mfact = ep_digital_M(Gv, Gp, Wrc, Wrp, T0)
+% Проверяем устойчивость в пространстве состояний. Общий полином по z
+% плохо обусловлен вблизи z = 1, поэтому частотные отклики считаем по звеньям.
+Phi = feedback(Gp*feedback(Wrc,Gv)*Wrp, 1);
+if ~isstable(Phi)
+    warning('Цифровой контур положения неустойчив'); Mfact = NaN; return;
+end
+resp = @(H,w) reshape(freqresp(H,w),1,[]);
+plant = @(gp,gv,rc) gp.*rc./(1+gv.*rc);
+Wn = @(w) plant(resp(Gp,w),resp(Gv,w),resp(Wrc,w));
+loop = @(w) Wn(w).*resp(Wrp,w);
+closed = @(L) abs(L./(1+L));
+mag = @(w) closed(loop(w));
+% От нуля до частоты Найквиста. Из-за интегратора положения |Ф(1)| = 1.
+% Добавляем частоты полюсов и уточняем локальные максимумы между узлами.
+wp = abs(angle(pole(Phi)))/T0;
+w = unique([logspace(-6,log10(pi/T0),1600) wp(wp>0).']);
+a = mag(w); Mfact = max([1 a]);
+for j = 2:numel(w)-1
+    if a(j) >= a(j-1) && a(j) > a(j+1) && a(j) >= Mfact - 1e-4
+        [~, neg] = fminbnd(@(v) -mag(v), w(j-1), w(j+1), optimset('TolX',1e-9));
+        Mfact = max(Mfact,-neg);
+    end
+end
+end
+`,
     ep_quality: String.raw`
 function [Mfact, errSteady] = ep_quality(Phi, L, nu, q)
 % Максимум |Ф(jω)|/|Ф(0)| и установившаяся ошибка (теорема о конечном значении).
@@ -131,7 +163,7 @@ s = 1j*logspace(-3,5,4000);
 % Уточняем пик между узлами частотной сетки, в том числе при узком резонансе.
 [pk, j] = max(abs(polyval(num,s)./polyval(den,s)));
 lo = abs(s(max(1,j-1))); hi = abs(s(min(numel(s),j+1)));
-[~, neg] = fminbnd(@(w) -abs(polyval(num,1j*w)/polyval(den,1j*w)), lo, hi);
+[~, neg] = fminbnd(@(w) -abs(polyval(num,1j*w)/polyval(den,1j*w)), lo, hi, optimset('TolX',1e-10));
 Mfact = max([1 pk/abs(num(end)/den(end)) -neg/abs(num(end)/den(end))]);
 [N, D] = tfdata(L, 'v');
 errSteady = q*D(end-nu)/(N(end)+D(end));
@@ -139,12 +171,61 @@ end
 `,
     ep_floor: String.raw`
 function [Lmin, wm] = ep_floor(db, wa, wb)
-% Уровень средней горизонтали. Сначала ищем минимум на сетке, затем уточняем.
+% Исходный уровень средней горизонтали. Уточняем минимум между узлами.
 w = logspace(log10(wa), log10(wb), 1200);
 [~, k] = min(db(w));
 lo = max(wa, w(k)/1.02); hi = min(wb, w(k)*1.02);
 [x, Lmin] = fminbnd(@(x) db(exp(x)), log(lo), log(hi), optimset('TolX', 1e-10));
 wm = exp(x);
+end
+`,
+    ep_tune: String.raw`
+function [b, r] = ep_tune(Wn, gain, w1, b0, target)
+% Подбираем начало средней горизонтали b и начало подъёма r.
+% Для ПИД w1 = 0, gain = Kрп/T1. Для ИД сохраняем w1 и gain = Kрп.
+% Сначала проверяем исходную пару, затем ближайшие к ней по логарифмам частот.
+limit = target - min(0.001, (target-1)*0.02);
+[u,v] = ndgrid(-48:36, -48:36);
+gridUV = sortrows([u(:).^2 + v(:).^2, u(:), v(:)], [1 2 3]);
+bs = b0 * 2 .^ (gridUV(:,2)/12); rs = 100 * 2 .^ (gridUV(:,3)/12);
+ok = gridUV(:,1) == 0 | (bs > w1 & rs > 1.1*bs & rs < 1000);
+bs = bs(ok); rs = rs(ok);
+[N,D] = tfdata(Wn, 'v');
+if w1 == 0, pole1 = [1 0]; else, pole1 = [1/w1 1]; end
+N = gain*N; D = conv(D, conv(pole1, [0.001 1]));
+% Общая часть разомкнутого контура. Два нуля зависят от b и r.
+s = 1j*logspace(-3,5,241);
+G = polyval(N,s)./polyval(D,s);
+for first = 1:128:numel(bs)
+    idx = first:min(first+127,numel(bs));
+    % Отбрасываем пары, нарушающие ограничение уже на частотной сетке.
+    L = G.*(1+s./bs(idx)).*(1+s./rs(idx));
+    keep = all(abs(L) <= limit*abs(1+L), 2);
+    for k = reshape(idx(keep),1,[])
+        num = conv(N,conv([1/bs(k) 1],[1/rs(k) 1]));
+        den = D; den(end-numel(num)+1:end) = den(end-numel(num)+1:end) + num;
+        if any(real(roots(den)) >= 0), continue; end
+        % Находим все экстремумы |Ф(jw)|^2 = A(x)/B(x) при x = w^2.
+        % Включаем w = 0. Так учитываются и узкие пики между узлами.
+        A = ep_abs2(num); B = ep_abs2(den);
+        x = roots(conv(polyder(A),B)-conv(A,polyder(B)));
+        x = real(x(real(x)>0 & abs(imag(x)) < 1e-7*max(1,abs(real(x)))));
+        z = 1j*sqrt([0; x(:)]);
+        peak = max(abs(polyval(num,z)./polyval(den,z)))/abs(num(end)/den(end));
+        if peak <= limit
+            b = bs(k); r = rs(k);
+            return
+        end
+    end
+end
+b = b0; r = 100;
+warning('Пары частот с требуемым запасом по M не найдено. Оставлена исходная аппроксимация.');
+end
+
+function a = ep_abs2(p)
+% Коэффициенты |p(jw)|^2 в порядке убывания степеней w^2.
+q = p.*(1j.^(numel(p)-1:-1:0));
+a = real(conv(q,conj(q))); a = a(1:2:end);
 end
 `,
     ep_asym: String.raw`
@@ -172,7 +253,8 @@ end
 L = db(w); knots = [wlo wb whi]; La = A(knots);
 hExact = semilogx(w, L, 'b', 'LineWidth', 1.3); hold on; grid on;
 hAsym = semilogx(knots, La, 'k', 'LineWidth', 1);
-ylo = min([L La])-10; yhi = max([L La db(wref)+7])+3;
+yhi = max([L La db(wref)+7])+3; floorL = min([L La]);
+ylo = floorL - max(10, 0.21*(yhi-floorL));
 xlim([wlo whi]); ylim([ylo yhi]);
 fprintf('      ω, с^-1   L точн., дБ   L асимпт., дБ\n');
 for v = wb
@@ -184,7 +266,8 @@ if nu == 1 && wb(2) > wb(1)
         A(wb(1)), wb(2), wb(1), A(wb(1))-20*log10(wb(2)/wb(1)));
 end
 if all(abs(log(wp/wm)) > 1e-4) && wb(1) ~= wb(2)
-    ym = db(wm) - 0.06*(yhi-ylo);
+    % После уточнения по M ломаная может оказаться ниже минимума кривой.
+    ym = floorL - 0.045*(yhi-ylo);
     semilogx([wm wm], [db(wm) ym], 'k-', 'LineWidth', 0.6);
     text(wm, ym, sprintf('\\omega_{min} = %.4g с^{-1}\nL = %.2f дБ', wm, db(wm)), ...
         'HorizontalAlignment','center','VerticalAlignment','top','FontSize',9, ...
@@ -199,6 +282,11 @@ for k = 1:numel(wp)
     semilogx(wp(k), Lp, 'ks', 'MarkerFaceColor', 'k', 'MarkerSize', 5);
     dy = 2; if strcmp(va{k}, 'top'), dy = -2; end
     dx = 1.15; if nu == 2 && k == 2, dx = 2.3; end
+    if nu == 2 && k == 3
+        % При близких сопряжениях оставляем подпись над обеими линиями.
+        left = wp(k)/3.5;
+        dy = 2 + max([Lp db(left) A(left) A(wp(k))]) - Lp;
+    end
     if nu == 1 && k == 4
         ha{k} = 'center'; dx = 1;
         dy = max(8, db(wp(3))-Lp+9);
@@ -348,13 +436,20 @@ Wtp = tf(Ktp, [${m(o.Ttp)} 1])
 
 %% Тахогенератор ${o.tg.name}
 Cu = ${m(o.tg.Cu)}*1e-3*60/(2*pi);  Wtg = pi*${m(o.tg.n)}/30;  Km = Wtg/Wnom;
-Kos = ${m(P.Uos)}/Wnom;  Kd = Kos/(Cu*Km);
+Kos_calc = ${m(P.Uos)}/Wnom;  Kos = ${m(o.Kos)};   % принятое значение
+Kd = Kos/(Cu*Km);
 Rd1 = ${m(P.Rd1)};  Rd2 = Kd*Rd1/(1-Kd);
 fprintf('Cu = %.4g В*с/рад, Km = %.4g, Kos = %.4g, Kd = %.4g, Rd2 = %.4g Ом\\n', Cu, Km, Kos, Kd, Rd2);
-Rd2n = ${m(o.Rd2n)};  Cf = ${m(o.Cf)};      % номиналы (E192, Panasonic NHG)
-Tf = Rd1*Rd2n/(Rd1+Rd2n)*Cf;
-fprintf('Tf = %.4g с\\n', Tf);
-Wos = tf(${m(o.Kos)}, [${m(o.Tf)} 1])
+${Number.isFinite(o.Rd2n) && Number.isFinite(o.Cf) ? `Rd2n = ${m(o.Rd2n)};   % табл. П.5
+Cf0 = ${m(o.Cf0 ?? o.Cf)};   % номинал по предварительной постоянной времени
+Cf = ${m(o.Cf)};   % принятый номинал по табл. П.6
+if Cf ~= Cf0
+    fprintf('Для выполнения требования по M в ЛР5 и ЛР6 номинал изменён с %.5g до %.5g мкФ\\n', 1e6*Cf0, 1e6*Cf);
+end
+Tf_calc = Rd1*Rd2n/(Rd1+Rd2n)*Cf;` : `Tf_calc = ${m(P.Tf0)};   % при Kд >= 1 задано исходное значение`}
+Tf = ${m(o.Tf)};   % принято для расчёта последующих работ
+fprintf('Tf по расчёту = %.10g с, принято Tf = %.10g с\\n', Tf_calc, Tf);
+Wos = tf(Kos, [Tf 1])
 
 %% Вращающийся трансформатор ${o.vt.name}
 amax = ${m(P.alphaMax)}${P.deg57 ? '/57' : '*pi/180'};  Kvt = ${m(P.Ua)}/amax;
@@ -428,10 +523,6 @@ new_system(mdl); open_system(mdl);
     for (const [a, c] of this.l) s += `add_line(mdl, '${a}', '${c}', 'autorouting', 'on');\n`;
     return s;
   };
-  // строковое значение параметра MATLAB из числа/вектора
-  const q = v => (Array.isArray(v) ? `mat2str(${mvec(v)}, 10)` : `num2str(${m(v)}, 10)`);
-  const qx = expr => expr;   // уже MATLAB-выражение, возвращающее строку
-
   const LIB = {
     step: 'simulink/Sources/Step', clock: 'simulink/Sources/Clock', tf: 'simulink/Continuous/Transfer Fcn',
     gain: 'simulink/Math Operations/Gain', sum: 'simulink/Math Operations/Sum', prod: 'simulink/Math Operations/Product',
@@ -452,7 +543,12 @@ new_system(mdl); open_system(mdl);
     for (const id of d.order) {
       const b = d.b[id]; if (!b.lib) continue;
       const [l, t, r, bt] = d.pos(id);
-      md.b.push({ nm: id, lib: b.lib, pos: [P(l), P(t, 1), P(r), P(bt, 1)], params: b.mp || {}, opt: { left: !!b.o.flip } });
+      const params = { ...b.mp };
+      if (b.lib === LIB.dss) {
+        // Сохраняем ту же точность при передаче матриц в блок Simulink.
+        for (const key of ['A', 'B', 'C', 'D']) params[key] = params[key].replace(/,\s*\d+\)$/, ', 17)');
+      }
+      md.b.push({ nm: id, lib: b.lib, pos: [P(l), P(t, 1), P(r), P(bt, 1)], params, opt: { left: !!b.o.flip } });
     }
     for (const L of d.lines) if (!L.free) md.ln(L.src + '/' + L.sk, L.dst + '/' + L.dk);
     const used = {};
@@ -494,6 +590,7 @@ title('Сигнал рассогласования (блок Display)');
   /* ---------------- ЛР3 ---------------- */
   function lr3(R) {
     const o = R.lr1, l3 = R.lr3;
+    const roundReg = R.P.roundManual && !l3.keepPrecision;
     let s = header('ЛР №3. Оптимизация контура скорости (ПИД-регулятор, ОМ)', R) + params(R) + `
 %% Расчёт параметров регулятора скорости
 `;
@@ -503,11 +600,17 @@ Trc2 = 2*Te/(1 + sqrt(1 - 4*Te/Tm));
 `; else s += `% Tм < 4Tэ — комплексные нули: Tрс1 = Tм, Tрс2 = Tэ
 Trc1 = Tm;  Trc2 = Te;
 `;
-    s += `Trc3 = Trc2/${m(R.P.Nr)};
+    if (l3.keepPrecision) s += '% Для выполнения требования по M в ЛР5 и ЛР6 сохраняем Trc1, Trc2 и Krc без округления.\n';
+    if (roundReg && o.caseA) s += `% Округление до трёх значащих цифр, как при расчёте регулятора скорости.
+Trc1 = str2double(sprintf('%.3g', Trc1)); Trc2 = str2double(sprintf('%.3g', Trc2));
+`;
+    s += `% По условию на с. 63 Trc3 <= Trc2/N. Коэффициент выбран при проверке M в ЛР5 и ЛР6.
+N = ${m(R.P.Nr)}; trcFactor = ${m(l3.trcFactor || 1)};
+Trc3 = Trc2/(N*trcFactor);
 TS   = Ttp + Tf + Trc3;
 Krc  = Trc1/(2*Ktp*Kdv*Kos*TS);
-fprintf('Trc1 = %.4g c, Trc2 = %.4g c, Trc3 = %.4g c, TS = %.4g c, Krc = %.4g\\n', Trc1, Trc2, Trc3, TS, Krc);
-` + (R.P.roundManual ? '% значения, принятые в расчёте (с округлением, как в методичке):\n' : '') + regParams(R) + `
+${roundReg ? "Krc = str2double(sprintf('%.3g', Krc));\n" : ''}fprintf('Trc1 = %.10g c, Trc2 = %.10g c, Trc3 = %.10g c, TS = %.10g c, Krc = %.10g\\n', Trc1, Trc2, Trc3, TS, Krc);
+` + regParams(R, false) + `
 %% ЛЧХ разомкнутого контура скорости (как в методичке: sys1..sys5)
 sys1 = tf(num_rc, den_rc);          % W_рс(s)
 sys2 = tf(Ktp, [Ttp 1]);            % W_тп(s)
@@ -632,10 +735,10 @@ save_system(mdl);
   function desiredTime(R) {
     const t = R.P.T1zh;
     if (t !== 'auto' && t !== '' && t != null) return `T1zh = ${m(R.lr5.T1zh1)};   % задано вручную`;
-    return `% Начальное значение 2 с из примера 5.2. Учитываем полосу контура,
-% разнос частот (5.9) и запас 3 дБ на участке -40 дБ/дек.
-wcLim = min(0.1/T0, 1.5/TS);
-T1zh = min(max([2 ceil(2*KW*Ta/wcLim)/2 5/wM]), KW/Ke);`;
+    return `% В (5.8) при w*T1zh >> 1 коэффициент участка -40 дБ/дек равен KW/T1zh.
+% Приравниваем его к Ke из (5.6), чтобы совместить эти участки желаемых ЛАЧХ.
+T1zh = KW/Ke;
+if wM*T1zh < 5, warning('Проверьте разнос частот по (5.9)'); end`;
   }
 
   function lr5(R) {
@@ -643,13 +746,14 @@ T1zh = min(max([2 ceil(2*KW*Ta/wcLim)/2 5/wM]), KW/Ke);`;
     const a2 = l5.ap2, a1 = l5.ap1;
     const pid = a2.manual ? `% Введённые вручную параметры
 Krp2 = ${m(a2.K)}; T1 = ${m(a2.T1)}; T2 = ${m(a2.T2)}; T3 = ${m(a2.T3)};` : `% Пример 5.1, с. 104. Первая асимптота через точку при 1 с^(-1), (5.15).
-wb2 = [100 1000];     % начало и ограничение подъёма по примеру
 KI = 10^(db2(1)/20);
-Krp2 = 10^(Lmin2/20);
-T1 = Krp2/KI; T2 = 1/wb2(1); T3 = 1/wb2(2);`;
+% Исходная горизонталь проходит через минимум ЛАЧХ. Уточняем частоты по M.
+b02 = KI/10^(Lmin2/20);
+[w12, w22] = ep_tune(sys8, KI, 0, b02, Mk);
+Krp2 = KI/w12;
+T1 = 1/w12; T2 = 1/w22; T3 = 1/1000;`;
     const id = a1.manual ? `% Введённые вручную параметры
 Krp1 = ${m(a1.K)}; T1i = ${m(a1.T1)}; T2i = ${m(a1.T2)}; T3i = ${m(a1.T3)}; T4i = ${m(a1.T4)};` : `% Пример 5.2, с. 112. Ориентир первого отсчёта на рис. 5.9: 36.6 - 35.1 = 1.5 дБ.
-wb1 = [100 1000];     % третья и четвёртая частоты сопряжения
 Krp1 = KW*i*Kos/Kdp; L0 = 20*log10(Krp1);
 drop = max(0, min(1.5, (L0-Lmin1)/2));
 lo = min(wref1, 0.001/T1zh); hi = wm1;
@@ -657,14 +761,15 @@ for k = 1:60
     v = sqrt(lo*hi);
     if db1(v) > L0-drop, lo = v; else, hi = v; end
 end
-% Lmin1 определяет высоту горизонтали. Она начинается в точке
-% пересечения с прямой -20 дБ/дек. Касание с точной кривой при wm1.
-w1i = sqrt(lo*hi); w2i = w1i*10^((L0-Lmin1)/20);
+% Начальную горизонталь и первый излом сохраняем при уточнении по M.
 if drop == 0
     warning('Нет спада относительно начального уровня. Проверьте T1ж.');
-    w1i = min(1/T1zh, wb1(1)); w2i = w1i;  % звенья сокращаются
+    w1i = min(1/T1zh, 100); w2i = w1i; w3i = 100;
+else
+    w1i = sqrt(lo*hi); b01 = w1i*Krp1/10^(Lmin1/20);
+    [w2i, w3i] = ep_tune(sys8, Krp1, w1i, b01, Mk);
 end
-T1i = 1/w1i; T2i = 1/w2i; T3i = 1/wb1(1); T4i = 1/wb1(2);`;
+T1i = 1/w1i; T2i = 1/w2i; T3i = 1/w3i; T4i = 1/1000;`;
     return header('ЛР №5. Синтез аналогового регулятора положения (графоаналитический метод)', R) + params(R) + regParams(R) + `
 %% Желаемые ЛАЧХ
 Ke = sqrt(2)*Emax_deg*60/dAE;   KW = sqrt(2)*Wmax_deg*60/dAW;   w0 = sqrt(Ke);
@@ -866,6 +971,22 @@ Wrp1 = minreal(sys3)
 [A1, B1, C1, D1] = tf2ss_mat(numd1, dend1)
 % ожидаемые коэффициенты: numd = ${mvec(l6.bz61.num)}
 %                         dend = ${mvec(l6.bz61.den)}
+
+%% Проверка M для фактического цифрового контура по схеме ЛР6
+% В синтезе выше использована (6.1). В проверке учитываем реальный двигатель,
+% преобразователь, обратную связь и экстраполятор нулевого порядка.
+Wtp = tf(Ktp, [Ttp 1]); Wdv = tf(Kdv, [Te*Tm Tm 1]); Wos = tf(Kos, [Tf 1]);
+Gv = c2d(ss(Wtp*Wdv*Wos), T0, 'zoh');
+Gp = c2d(ss(Wtp*Wdv*tf(Kdp, [i 0])), T0, 'zoh');
+% Преобразование Тастина эквивалентно использованной выше формуле трапеций.
+Wrc_z = c2d(ss(tf(num_rc, den_rc)), T0, 'tustin');
+Wrp2_z = c2d(ss(Wrp2), T0, 'tustin');
+Wrp1_z = c2d(ss(Wrp1), T0, 'tustin');
+Mfact2 = ep_digital_M(Gv, Gp, Wrc_z, Wrp2_z, T0);
+Mfact1 = ep_digital_M(Gv, Gp, Wrc_z, Wrp1_z, T0);
+fprintf('ПИД (ν=2): M = %.8g, задано %.8g\\n', Mfact2, Mk);
+fprintf('ИД  (ν=1): M = %.8g, задано %.8g\\n', Mfact1, Mk);
+if Mfact2 > Mk || Mfact1 > Mk, warning('Превышено заданное значение M'); end
 
 ${plotStyle}figure('Name', 'ЛР6: ЛАЧХ регуляторов'); bode(Wrp2, Wrp1); grid on; legend('ν = 2 (ПИД)', 'ν = 1 (ИД)');
 % Модели Simulink (рис. 6.1 и 6.5) — lr6_model_pid.m и lr6_model_id.m
