@@ -255,7 +255,12 @@
     },
     T1zh() {
       const cur = S.P.T1zh, auto = cur === 'auto' || cur === '' || cur == null, Ra = auto ? S.R : altR({ T1zh: 'auto' }), Rb = String(cur) === '2' ? S.R : altR({ T1zh: 2 });
-      const body = r => { const l = r.lr5, wc = l.KW * l.Ta / l.T1zh1, ok = wc <= l.wcLim * (1 + 1e-9); return F(`T<sub>1ж</sub> = ${fnum(l.T1zh1)} с`) + F(`ω<sub>с</sub> = K<sub>Ω</sub>T<sub>2ж</sub>/T<sub>1ж</sub> = ${fnum(wc, 3)} с⁻¹ ${ok ? '≤' : '>'} ${fnum(l.wcLim, 3)} с⁻¹`) + TX(ok ? 'Частота среза в пределах полосы контура скорости.' : 'Частота среза выше допустимой: контур скорости и период T<sub>0</sub> не успевают за регулятором положения.'); };
+      const body = r => {
+        const { T1zh1, zone, wcLim } = r.lr5;
+        return F(`T<sub>1ж</sub> = ${fnum(T1zh1)} с`) + F(`ω<sub>с</sub> = ${fnum(zone.wc1)} с⁻¹`) +
+          F(`Минимальный запас над границей ${fnum(zone.gap1)} дБ`) +
+          TX(zone.gap1 < 3 ? 'Запас меньше 3 дБ.' : zone.wc1 > wcLim ? 'Проверьте полосу контура скорости.' : 'Запас не менее 3 дБ.');
+      };
       const same = Math.abs(Ra.lr5.T1zh1 - 2) < 1e-9;
       const note = (same ? 'В этом варианте T<sub>1ж</sub> = 2 с и так допустима, поэтому расчёт не меняется. ' : '') + (!auto && String(cur) !== '2' ? `Сейчас задано своё значение T<sub>1ж</sub> = ${fnum(+cur)} с (в «Константах методики»).` : '');
       return { la: 'Подбирать (рекомендуется)', a: body(Ra), lb: '2 с, как в методичке', b: body(Rb), b_on: !auto, note };
@@ -444,7 +449,7 @@
             ${optRow('Перевод градусов в радианы', 'Для Ω<sub>max</sub>, ε<sub>max</sub>, α<sub>max</sub> и пересчёта ошибок в угловые минуты.', seg('P', 'deg57', P.deg57 ? 57 : 0, [[0, 'Точно, ×π/180'], [57, 'Делением на 57']], 'num'))}
             ${optRow('Промежуточные параметры', 'c, T<sub>м</sub>, T<sub>э</sub>, T<sub>тп</sub>, K<sub>ос</sub>, T<sub>ф</sub>… — до 0,001; параметры регуляторов — до 3 значащих цифр.', seg('P', 'roundManual', !!P.roundManual, [[false, 'Полная точность'], [true, 'Округлять']], 'bool'))}
             ${optRow('Состав работ', 'По методичке набор работ зависит от двигателя: при T<sub>м</sub> ≥ 4T<sub>э</sub> выполняются ЛР 1, 2, 3, 5 (аналоговые регуляторы), при T<sub>м</sub> < 4T<sub>э</sub> — ЛР 1, 2, 4, 6 (цифровые). Ненужные работы скрываются из меню, отчётов и архива.', seg('P', 'allLabs', !!P.allLabs, [[false, 'По типу двигателя'], [true, 'Все шесть работ']], 'bool'))}
-            ${optRow('Постоянная T<sub>1ж</sub> желаемой ЛАЧХ (ν = 1)', 'В методичке (пример 5.2) T<sub>1ж</sub> = 2 с принято для любого варианта, но в части вариантов (21 из 222) частота среза K<sub>Ω</sub>T<sub>2ж</sub>/T<sub>1ж</sub> тогда выше допустимой для контура скорости и периода T<sub>0</sub>. По умолчанию — рекомендуемый вариант «Подбирать»: T<sub>1ж</sub> = 2 с, если это допустимо, иначе наименьшее значение с шагом 0,5 с, при котором частота среза в норме. «2 с, как в методичке» — всегда 2 с. Своё значение можно ввести в «Константах методики».', seg('P', 'T1zh', P.T1zh === 'auto' || P.T1zh === '' || P.T1zh == null ? 'auto' : String(P.T1zh), [['auto', 'Подбирать (рекомендуется)'], ['2', '2 с, как в методичке']], 'str'))}
+            ${optRow('Постоянная T<sub>1ж</sub> желаемой ЛАЧХ (ν = 1)', 'В примере 5.2 принято 2 с. Автоподбор учитывает разделение частот по (5.9) и полосу контура скорости. Для запаса 3 дБ над границей значение ограничено сверху отношением K<sub>Ω</sub>/K<sub>ε</sub>. Выбор 2 с или ввод своего значения в «Константах методики» отключает подбор.', seg('P', 'T1zh', P.T1zh === 'auto' || P.T1zh === '' || P.T1zh == null ? 'auto' : String(P.T1zh), [['auto', 'Подбирать (рекомендуется)'], ['2', '2 с, как в методичке']], 'str'))}
             ${optRow('Передаточное число редуктора', 'В примерах методички округляется до целого: i = 69, i = 882.', seg('P', 'roundGear', !!P.roundGear, [[false, 'Как рассчитано'], [true, 'До целого']], 'bool'))}
           </div>
           <details class="adv"><summary>Константы методики (ТП, датчики, регуляторы)</summary><div class="in"><div class="form-grid">${ADV.map(f => fld(f[0], f[1], f[2], f[3], P[f[0]], +L.defaults()[f[0]] !== +P[f[0]] && !(f[0] === 'T1zh' && P.T1zh === 'auto'))).join('')}</div>
@@ -710,22 +715,26 @@
     const ws = kind === 'pid' ? [1 / a.T1, 1 / a.T2, 1 / a.T3] : [1 / a.T1, 1 / a.T2, 1 / a.T3, 1 / a.T4];
     const f = (k, lab, v) => `<div class="fld"><label for="ap-${kind}-${k}"><span>${lab}</span></label><input id="ap-${kind}-${k}" inputmode="decimal" value="${String(+v.toPrecision(5)).replace(".", ",")}"></div>`;
     return `<div class="approx"><h4>Параметры аппроксимации ЛАЧХ ${kind === 'pid' ? '(ПИД)' : '(интегро-дифференцирующий)'}</h4>
-      <p>${a.manual ? 'Заданы вручную.' : 'Определены автоматически по ЛАЧХ.'} Можно снять значения с графика самостоятельно (наведите курсор на ЛАЧХ) и пересчитать модель.</p>
+      <p>${a.manual ? 'Заданы вручную.' : 'Последние две частоты приняты по примерам на с. 104 и 112 практикума.'} Можно снять значения с графика самостоятельно (наведите курсор на ЛАЧХ) и пересчитать модель.</p>
       <div class="form-grid">${f('K', 'K<sub>рп</sub>', a.K)}${ws.map((w, k) => f('w' + (k + 1), 'ω<sub>' + (k + 1) + '</sub>, с⁻¹', w)).join('')}</div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" data-apply="${kind}">Применить</button>${S.P.lr5mode === 'manual' ? '<button class="btn sm ghost" data-auto="1">Вернуть автоматические</button>' : ''}</div></div>`;
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" data-apply="${kind}">Применить</button>${a.manual ? '<button class="btn sm ghost" data-auto="' + kind + '">Вернуть автоматические</button>' : ''}</div></div>`;
   }
   function bindApprox() {
     $$('[data-apply]').forEach(b => b.onclick = () => {
-      const R = S.R, a2 = R.lr5.ap2, a1 = R.lr5.ap1;
-      const g = (kind, k) => { const el = $('#ap-' + kind + '-' + k); return el ? parseFloat(el.value.replace(',', '.')) : NaN; };
-      const pid = { K: g('pid', 'K'), T1: 1 / g('pid', 'w1'), T2: 1 / g('pid', 'w2'), T3: 1 / g('pid', 'w3') };
-      const idr = { K: g('id', 'K'), T1: 1 / g('id', 'w1'), T2: 1 / g('id', 'w2'), T3: 1 / g('id', 'w3'), T4: 1 / g('id', 'w4') };
-      const bad = o => Object.values(o).some(v => !(v > 0) || !isFinite(v));
-      if (bad(pid) || bad(idr)) { toast('Проверьте значения: нужны положительные числа'); return; }
-      S.P.lr5mode = 'manual'; S.P.pid = pid; S.P.idr = idr;
+      const kind = b.dataset.apply, key = kind === 'pid' ? 'pid' : 'idr';
+      const a = kind === 'pid' ? S.R.lr5.ap2 : S.R.lr5.ap1;
+      const read = k => Number($('#ap-' + kind + '-' + k).value.trim().replace(',', '.'));
+      const ws = Array.from({ length: kind === 'pid' ? 3 : 4 }, (_, j) => read('w' + (j + 1)));
+      const K = read('K');
+      if (![K, ...ws].every(v => Number.isFinite(v) && v > 0)) { toast('Введите положительные числа'); return; }
+      if (ws.some((w, j) => j && w <= ws[j - 1])) { toast('Частоты должны идти в порядке возрастания'); return; }
+      // Оставляем полную точность неизменённых полей.
+      const cfg = { K: K === +a.K.toPrecision(5) ? a.K : K };
+      ws.forEach((w, j) => { const t = 'T' + (j + 1); cfg[t] = w === +(1 / a[t]).toPrecision(5) ? a[t] : 1 / w; });
+      S.P.lr5mode = 'manual'; S.P[key] = cfg;
       recompute(); toast('Аппроксимация применена');
     });
-    $$('[data-auto]').forEach(b => b.onclick = () => { S.P.lr5mode = 'auto'; delete S.P.pid; delete S.P.idr; recompute(); });
+    $$('[data-auto]').forEach(b => b.onclick = () => { delete S.P[b.dataset.auto === 'pid' ? 'pid' : 'idr']; S.P.lr5mode = S.P.pid || S.P.idr ? 'manual' : 'auto'; recompute(); });
   }
 
   function renderLab(main, tab) {
@@ -783,27 +792,32 @@
     } catch (e) { console.error(e); }
   }
   function drawForbidden(el, opts) {
-    const R = S.R, P = S.P, l5 = R.lr5;
-    const KWp = P.W * 60 / P.dAW, Kep = P.E * 60 / P.dAE;
-    const { Ke, KW, Ta, Tb, T1zh1 } = l5;
-    const wk = Kep / KWp, Lk = 20 * Math.log10(KWp / wk), w0 = Math.sqrt(Kep), wc = Ke * Ta;
-    const mx = x => Math.max(1, x), db = x => 20 * Math.log10(x);
-    const L2 = x => db(Ke * mx(x * Ta) / (x * x * mx(x * Tb)));
-    const L1 = x => db(KW * mx(x * Ta) / (x * mx(x * T1zh1) * mx(x * Tb)));
-    const bound = x => db(Math.min(KWp / x, Kep / (x * x)));
-    const wlo = Math.min(wk, 1 / T1zh1) / 10, whi = Math.max(KWp, 1 / Tb) * 3;
-    const grid = extra => NC.logspace(Math.log10(wlo), Math.log10(whi), 200).concat(extra).sort((a, b) => a - b);
-    const w2 = grid([1 / Ta, 1 / Tb]), w1 = grid([1 / T1zh1, 1 / Ta, 1 / Tb]), wb = grid([wk]).filter(x => bound(x) > -30);
+    const { KW, w0, Ta, Tb, T1zh1, zone } = S.R.lr5;
+    const { wk, Lk, wx, L1, L2, bound, wc1, wc2 } = zone;
+    const wlo = Math.min(wx, wk, 1 / T1zh1) / 10, whi = Math.max(KW, 1 / Tb, wc1, wc2) * 2;
+    const w = NC.logspace(Math.log10(wlo), Math.log10(whi), 280)
+      .concat([wk, wx, 1 / T1zh1, 1 / Ta, 1 / Tb, wc1, wc2]).sort((a, b) => a - b);
+    const wb = w.filter(x => bound(x) > -30 || x === wk || x === wx);
+    const sameCut = Math.abs(Math.log10(wc1 / wc2)) < 1e-8;
     const pts = [
-      { w: wk, L: Lk, text: 'Aк', ax: 14, ay: 18 },
-      { w: 1 / T1zh1, L: L1(1 / T1zh1), text: 'ω1', ax: -18, ay: 22 },
-      { w: 1 / Ta, L: L2(1 / Ta), text: 'ω2', ax: 16, ay: -20 },
-      { w: 1 / Tb, L: L2(1 / Tb), text: 'ω3', ax: 16, ay: -20 },
-      { w: wc, L: 0, text: 'ωс', ax: 14, ay: -20 },
-      { w: w0, L: 0, text: 'ω0', ax: -16, ay: 22 },
-      { w: KWp, L: 0, text: 'KΩ', ax: 0, ay: -24 }
+      { w: wk, L: Lk, text: 'A<sub>к</sub>', ax: wx > wk ? -18 : 0, ay: 39 },
+      { w: 1 / T1zh1, L: L1(1 / T1zh1), text: 'ω₁', ax: 0, ay: -33 },
+      { w: 1 / Ta, L: L2(1 / Ta), text: 'ω₂', ax: 22, ay: -30 },
+      { w: 1 / Tb, L: L2(1 / Tb), text: 'ω₃', ax: 18, ay: 32 },
+      { w: w0, L: 0, text: 'ω₀', ax: -16, ay: 26 },
+      { w: wc2, L: 0, text: sameCut ? 'ω<sub>с</sub>' : 'ω<sub>с2</sub>', ax: -18, ay: -30 },
+      { w: KW, L: 0, text: 'K<sub>Ω</sub>', ax: 0, ay: -26 }
     ];
-    CH.forbidden(el || $('#p-lr5_zh'), { bound: { w: wb, mag: wb.map(bound) }, curves: [{ w: w2, mag: w2.map(L2), name: 'Lж(ω), ν = 2' }, { w: w1, mag: w1.map(L1), name: 'Lж(ω), ν = 1', dash: 'dash' }], pts, wk, Lk, KWp, wlo, yr: [-40, Math.max(L2(wlo), L1(wlo)) + 8] }, opts);
+    if (!sameCut) pts.push({ w: wc1, L: 0, text: 'ω<sub>с1</sub>', ax: 9, ay: -48 });
+    if (Math.abs(Math.log10(wk / wx)) > 1e-8) pts.push({ w: wx, L: bound(wx), text: 'ω<sub>×</sub>', ax: wx < wk ? -28 : 10, ay: wx < wk ? 22 : 32 });
+    // Размер 3 дБ привязан к началу прямой ν = 1, где запас действительно равен 20 lg √2.
+    const wg = 2 * wlo;
+    return CH.forbidden(el || $('#p-lr5_zh'), {
+      bound: { w: wb, mag: wb.map(bound) },
+      curves: [{ w, mag: w.map(L2), name: 'Lж(ω), ν = 2' }, { w, mag: w.map(L1), name: 'Lж(ω), ν = 1', dash: 'dash' }],
+      pts, wk, Lk, KW, w0, wlo, whi, wg, gap: [bound(wg), L1(wg)],
+      yr: [-40, Math.max(L2(wlo), L1(wlo)) + 8]
+    }, opts);
   }
   function asym(kind, a, w) {
     const mx = (x) => Math.max(1, x);
@@ -814,17 +828,58 @@
     const R = S.R, l5 = R.lr5;
     const sys = kind === 'pid' ? l5.Wrp2x : l5.Wrp1x, a = kind === 'pid' ? l5.ap2 : l5.ap1;
     const brk = kind === 'pid' ? [1 / a.T1, 1 / a.T2, 1 / a.T3] : [1 / a.T1, 1 / a.T2, 1 / a.T3, 1 / a.T4];
-    const w = NC.logspace(-2, 4, 700).concat(brk).sort((x, y) => x - y);
+    // Последнее сопряжение ограничивает подъём. Квадраты — только отсчёты
+    // на точной кривой (рис. 5.2 и 5.9), включая НЧ-плато при ν = 1.
+    const marks = [a.wref, ...brk.slice(0, -1)];
+    const left = Math.min(kind === 'pid' ? 0.1 : 0.008, a.wref * 0.8, brk[0] / 2);
+    const right = Math.max(a.wref * 2, brk[brk.length - 1] * 1.8);
+    const w = NC.logspace(Math.log10(left), Math.log10(right), 700).concat(brk, marks).sort((x, y) => x - y);
     const bd = NC.bodeData(x => NC.freq(sys, x), w);
-    const as = w.map(x => asym(kind, a, x));
-    // контрольные точки ставятся на точной ЛАЧХ (как в методичке)
-    const chk = kind === 'pid' ? [['', a.wref, 30, -30], ['ω1', brk[0], -50, 34], ['ω2', brk[1], -50, -34]]
-      : [['ω1', brk[0], 50, -30], ['ω2', brk[1], 40, -40], ['ω3', brk[2], -50, -40]];
-    const num = v => (+v.toPrecision(3)).toString().replace('.', ',');
-    const pts = chk.map(([nm, wx, ax, ay]) => ({ w: wx, L: NC.bodeData(x => NC.freq(sys, x), [wx]).mag[0], nm, ax, ay }));
-    const ann = pts.map(p => ({ x: Math.log10(p.w), y: p.L, xref: 'x', yref: 'y', text: (p.nm ? p.nm + ' = ' : 'ω = ') + num(p.w) + ' с⁻¹<br>L = ' + p.L.toFixed(1).replace('.', ',') + ' дБ', showarrow: true, arrowhead: 0, ax: p.ax, ay: p.ay, align: 'left' }));
-    const lo = Math.min(...as), hi = Math.max(...bd.mag.filter((v, k) => w[k] < 3000));
-    CH.bode(el || $('#p-lr5_bode_' + kind), [{ w, mag: bd.mag, name: 'Wрп(s) = Wж/Wн (точная)' }, { w, mag: as, name: 'асимптоты' }], null, Object.assign({ h: 380, annotations: ann, points: pts, yrange: [lo - 8, Math.min(hi, lo + 60) + 6] }, opts || {}));
+    const knots = [left, ...brk, right], as = knots.map(x => asym(kind, a, x));
+    const host = el || $('#p-lr5_bode_' + kind), narrow = host.clientWidth < 530;
+    const offsets = kind === 'pid'
+      ? [[narrow ? 14 : 42, -48], [-56, 38], [narrow ? -6 : -24, -42]]
+      : [[narrow ? 36 : 56, -38], [narrow ? -20 : -40, 40], [narrow ? 0 : 50, -44], [narrow ? -4 : -22, narrow ? -102 : -52]];
+    const num = v => (+v.toPrecision(4)).toString().replace('.', ',');
+    const pts = marks.map((wx, k) => ({
+      w: wx, L: bd.mag[w.indexOf(wx)], nm: k ? 'ω<sub>' + k + '</sub>' : 'ω',
+      ax: offsets[k][0], ay: offsets[k][1]
+    }));
+    if (kind === 'id' && a.T1 === a.T2) pts.splice(1, 2);
+    const yrange = [Math.min(...as, ...bd.mag) - 8, Math.max(...as, ...bd.mag, pts[0].L + 6) + 3];
+    // На узком графике раздвигаем рамки по вертикали. У соседних
+    // вариантов изломы могут быть ближе, чем ширина подписи.
+    const W = host.clientWidth - 72, H = ((opts && opts.h) || 420) - (narrow ? 110 : 92);
+    const px = v => W * Math.log10(v / left) / Math.log10(right / left);
+    const py = v => H * (yrange[1] - v) / (yrange[1] - yrange[0]);
+    const placed = [], samples = w.map((v, i) => [px(v), py(bd.mag[i]), py(asym(kind, a, v))]);
+    for (const p of pts) {
+      const x = px(p.w), y = py(p.L), dx = narrow ? 36 : 47;
+      const candidates = [];
+      for (const ax of [p.ax, 0, -dx, dx, -1.7 * dx, 1.7 * dx]) {
+        const cx = Math.max(dx, Math.min(W - dx, x + ax));
+        for (const ay of [p.ay, -45, 45, -74, -102, -130, 74]) {
+          const cy = y + ay;
+          if (cy < 20 || cy > H - 20 || placed.some(q => Math.abs(q.cx - cx) < dx * 2 && Math.abs(q.cy - cy) < 42)) continue;
+          const hits = (v, db) => Math.abs(px(v) - cx) < dx && Math.abs(py(db) - cy) < 21;
+          if (pts.some(q => hits(q.w, q.L))) continue;
+          const coversLine = samples.some(([u, v, t]) => Math.abs(u - cx) < dx && Math.min(Math.abs(v - cy), Math.abs(t - cy)) < 21);
+          candidates.push({ cx, cy, score: (coversLine ? 200 : 0) + Math.hypot(cx - x - p.ax, ay - p.ay) });
+        }
+      }
+      const best = candidates.sort((a, b) => a.score - b.score)[0];
+      if (best) { placed.push(best); p.ax = best.cx - x; p.ay = best.cy - y; }
+    }
+    const ann = pts.map(p => ({
+      x: Math.log10(p.w), y: p.L, xref: 'x', yref: 'y',
+      text: p.nm + ' = ' + num(p.w) + (narrow ? '' : ' с⁻¹') + '<br>L = ' + p.L.toFixed(1).replace('.', ',') + ' дБ',
+      showarrow: true, arrowhead: 0, ax: p.ax, ay: p.ay, align: 'left'
+    }));
+    return CH.bode(host, [
+      { w, mag: bd.mag, name: 'Wрп(s) = Wж/Wн (точная)' },
+      { w: knots, mag: as, width: 1.05, color: CH.theme(opts && opts.export).fg, name: 'Асимптоты' }
+    ], null, Object.assign({ h: 420, annotations: ann, points: pts, xrange: [left, right],
+      yrange }, opts || {}));
   }
 
   /* ---------- моделирование ---------- */
@@ -878,13 +933,22 @@
     return rows;
   }
   function rowsPos(kind, r) {
-    const P = S.P, spec = kind === 'pid' ? P.dAE : P.dAW, eArc = am(r.errEnd);
-    return [
-      ['Перерегулирование σ, %', fnum(r.info.sigma, 3), 'M = ' + fnum(P.M)],
+    const P = S.P, spec = kind === 'pid' ? P.dAE : P.dAW;
+    const err = v => fnum(v, 4) + ' рад = ' + fnum(am(v), 4) + '′';
+    const rows = [
+      ['Перерегулирование σ, %', fnum(r.info.sigma, 3), ''],
       ['Время регулирования (5 %), с', fnum(r.info.ts, 3), ''],
       ['Число колебаний N', r.info.N, ''],
-      [kind === 'pid' ? 'Ошибка Δα<sub>ε уст</sub> при ε<sub>max</sub>t²/2' : 'Ошибка Δα<sub>Ω уст</sub> при Ω<sub>max</sub>t', fnum(r.errEnd, 4) + ' рад = ' + fnum(eArc, 3) + '′', '≤ ' + spec + '′ ' + (Math.abs(eArc) <= spec ? '<span class="pill ok">выполнено</span>' : '<span class="pill bad">не выполнено</span>')],
-      ['Моментная составляющая Δα<sup>м</sup> (t = 4 с)', fnum(r.mcEnd, 3) + ' рад = ' + fnum(am(r.mcEnd), 3) + '′', '']];
+      [kind === 'pid' ? 'Ошибка при ε<sub>max</sub>t²/2 через 4 с' : 'Ошибка при Ω<sub>max</sub>t через 4 с', err(r.errEnd), r.stable == null ? 'Допуск ' + spec + '′' : ''],
+      ['Моментная составляющая Δα<sup>м</sup> через 4 с', err(r.mcEnd), '']];
+    if (r.stable === false) return [['Устойчивость по полюсам', 'Не подтверждена', ''], ...rows.slice(3)];
+    if (r.stable) {
+      rows.splice(1, 0, ['Показатель колебательности M', fnum(r.Mfact, 4), 'Задано ' + fnum(P.M) +
+        (r.Mfact > P.M ? ' <span class="pill bad">выше заданного</span>' : '')]);
+      rows.push(['Установившаяся ошибка по заданию', err(r.errSteady), '≤ ' + spec + '′ ' +
+        (Math.abs(am(r.errSteady)) <= spec ? '<span class="pill ok">выполнено</span>' : '<span class="pill bad">не выполнено</span>')]);
+    }
+    return rows;
   }
   async function runSims(tab) {
     const token = S.R;
@@ -1303,9 +1367,9 @@
       lr4_nyq: 'скрипт lr4_raschet.m → окно figure «ЛР4: АФЧХ» (nyquist(Wv))',
       lr4_step: 'скрипт lr4_model.m → окно figure «ЛР4: рис. 4.11»',
       lr4_dist: 'скрипт lr4_model.m → окно figure «ЛР4: рис. 4.12»',
-      lr5_zh: 'скрипт lr5_raschet.m → окно figure «ЛР5: запретная область»',
-      lr5_bode_pid: 'скрипт lr5_raschet.m → окно figure «ЛР5: ЛАЧХ РП (ν=2)»',
-      lr5_bode_id: 'скрипт lr5_raschet.m → окно figure «ЛР5: ЛАЧХ РП (ν=1)»'
+      lr5_zh: 'скрипт lr5_raschet.m → рис. 5.1',
+      lr5_bode_pid: 'скрипт lr5_raschet.m → рис. 5.2',
+      lr5_bode_id: 'скрипт lr5_raschet.m → рис. 5.6'
     };
     if (M[id]) return M[id];
     const m = id.match(/^lr([56])_(step|err|mc)_(pid|id)$/);

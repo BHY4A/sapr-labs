@@ -120,18 +120,44 @@ end
 
   /* ---------- разметка графиков: локальные функции MATLAB, дописываются в конец скрипта ---------- */
   const PLOT_HELPERS = {
+    ep_quality: String.raw`
+function [Mfact, errSteady] = ep_quality(Phi, L, nu, q)
+% Максимум |Ф(jω)|/|Ф(0)| и установившаяся ошибка (теорема о конечном значении).
+if ~isstable(Phi)
+    warning('Замкнутый контур неустойчив'); Mfact = NaN; errSteady = NaN; return;
+end
+[num, den] = tfdata(Phi, 'v');
+s = 1j*logspace(-3,5,4000);
+Mfact = max(abs(polyval(num,s)./polyval(den,s))) / abs(num(end)/den(end));
+[N, D] = tfdata(L, 'v');
+errSteady = q*D(end-nu)/(N(end)+D(end));
+end
+`,
+    ep_floor: String.raw`
+function [Lmin, wm] = ep_floor(db, wa, wb)
+% Уровень средней горизонтали. Сначала ищем минимум на сетке, затем уточняем.
+w = logspace(log10(wa), log10(wb), 1200);
+[~, k] = min(db(w));
+lo = max(wa, w(k)/1.02); hi = min(wb, w(k)*1.02);
+[x, Lmin] = fminbnd(@(x) db(exp(x)), log(lo), log(hi), optimset('TolX', 1e-10));
+wm = exp(x);
+end
+`,
     ep_asym: String.raw`
 function ep_asym(Wx, K, T, nu, wref)
-% точная ЛАЧХ регулятора, асимптоты и контрольные точки на точной кривой
-wb = 1./T;
+% Изломы задают асимптоты. Квадраты отмечают отсчёты на точной ЛАЧХ.
+wb = 1./T; wp = [wref wb(1:end-1)];
 if nu == 2
-    wp = [wref wb(1) wb(2)];  nm = {'\\omega', '\\omega_1', '\\omega_2'};
+    wlo = min([0.1 0.8*wref wb(1)/2]);
+    nm = {'\omega', '\omega_1', '\omega_2'};
     ha = {'left', 'right', 'right'};  va = {'bottom', 'top', 'bottom'};
 else
-    wp = wb(1:3);  nm = {'\\omega_1', '\\omega_2', '\\omega_3'};
-    ha = {'left', 'left', 'right'};  va = {'bottom', 'bottom', 'bottom'};
+    wlo = min([0.008 0.8*wref wb(1)/2]);
+    nm = {'\omega', '\omega_1', '\omega_2', '\omega_3'};
+    ha = {'left', 'right', 'left', 'right'};  va = {'bottom', 'top', 'bottom', 'bottom'};
 end
-w = unique([logspace(-2, 4, 800) wb wp]);
+whi = max(2*wref, 1.8*wb(end));
+w = unique([logspace(log10(wlo), log10(whi), 700) wb wp]);
 db = @(v) reshape(20*log10(abs(squeeze(freqresp(Wx, v)))), 1, []);
 mx = @(x) max(1, x);
 if nu == 2
@@ -139,20 +165,28 @@ if nu == 2
 else
     A = @(v) 20*log10(K*mx(v*T(2)).*mx(v*T(3))./(mx(v*T(1)).*mx(v*T(4))));
 end
-L = db(w);
-semilogx(w, L, 'b', 'LineWidth', 1.3); hold on; grid on;
-semilogx(w, A(w), 'k', 'LineWidth', 1);
+L = db(w); knots = [wlo wb whi]; La = A(knots);
+hExact = semilogx(w, L, 'b', 'LineWidth', 1.3); hold on; grid on;
+hAsym = semilogx(knots, La, 'k', 'LineWidth', 1);
+xlim([wlo whi]); ylim([min([L La])-8, max([L La db(wref)+6])+3]);
 for k = 1:numel(wp)
+    if nu == 1 && wb(1) == wb(2) && (k == 2 || k == 3), continue; end
     Lp = db(wp(k));
-    semilogx(wp(k), Lp, 'ks', 'MarkerFaceColor', 'k');
+    semilogx(wp(k), Lp, 'ks', 'MarkerFaceColor', 'k', 'MarkerSize', 5);
     dy = 2; if strcmp(va{k}, 'top'), dy = -2; end
-    dx = 1.15; if strcmp(ha{k}, 'right'), dx = 1/dx; end
-    text(wp(k)*dx, Lp + dy, sprintf('%s = %.3g с^{-1}\nL = %.1f дБ', nm{k}, wp(k), Lp), ...
-        'HorizontalAlignment', ha{k}, 'VerticalAlignment', va{k}, 'BackgroundColor', [1 1 0.93], 'EdgeColor', [0.7 0.7 0.7]);
+    dx = 1.15; if nu == 2 && k == 2, dx = 1.65; end
+    if nu == 1 && k == 4
+        ha{k} = 'center'; dx = 1;
+        dy = max(8, db(wp(3))-Lp+9);
+    end
+    if strcmp(ha{k}, 'right'), dx = 1/dx; end
+    text(wp(k)*dx, Lp + dy, sprintf('%s = %.4g с^{-1}\nL = %.1f дБ', nm{k}, wp(k), Lp), ...
+        'HorizontalAlignment', ha{k}, 'VerticalAlignment', va{k}, 'FontSize', 9, ...
+        'BackgroundColor', [1 1 0.93], 'EdgeColor', [0.7 0.7 0.7]);
 end
-ylim([min(A(w)) - 8, max(L(w < 3000)) + 6]);
 xlabel('\omega, с^{-1}'); ylabel('L(\omega), дБ');
-legend('точная W_{рп}', 'асимптоты', 'Location', 'northwest'); hold off;
+legend([hExact hAsym], 'точная W_{рп}', 'асимптоты', 'Location', 'northoutside', 'Orientation', 'horizontal');
+hold off;
 end
 `,
     ep_step: String.raw`
@@ -571,16 +605,52 @@ save_system(mdl);
   }
 
   /* ---------------- ЛР5 ---------------- */
+  function desiredTime(R) {
+    const t = R.P.T1zh;
+    if (t !== 'auto' && t !== '' && t != null) return `T1zh = ${m(R.lr5.T1zh1)};   % задано вручную`;
+    return `% Начальное значение 2 с из примера 5.2. Учитываем полосу контура,
+% разнос частот (5.9) и запас 3 дБ на участке -40 дБ/дек.
+wcLim = min(0.1/T0, 1.5/TS);
+T1zh = min(max([2 ceil(2*KW*Ta/wcLim)/2 5/wM]), KW/Ke);`;
+  }
+
   function lr5(R) {
     const l5 = R.lr5, P = R.P;
     const a2 = l5.ap2, a1 = l5.ap1;
+    const pid = a2.manual ? `% Введённые вручную параметры
+Krp2 = ${m(a2.K)}; T1 = ${m(a2.T1)}; T2 = ${m(a2.T2)}; T3 = ${m(a2.T3)};` : `% Пример 5.1, с. 104. Первая асимптота через точку при 1 с^(-1), (5.15).
+db2 = @(v) reshape(20*log10(abs(squeeze(freqresp(Wrp2,v)))),1,[]);
+wb2 = [100 1000];     % начало и ограничение подъёма по примеру
+[Lmin2, wm2] = ep_floor(db2, 1, wb2(1));
+KI = 10^(db2(1)/20);
+Krp2 = 10^(Lmin2/20);
+T1 = Krp2/KI; T2 = 1/wb2(1); T3 = 1/wb2(2);`;
+    const id = a1.manual ? `% Введённые вручную параметры
+Krp1 = ${m(a1.K)}; T1i = ${m(a1.T1)}; T2i = ${m(a1.T2)}; T3i = ${m(a1.T3)}; T4i = ${m(a1.T4)};` : `% Пример 5.2, с. 112. Ориентир первого отсчёта на рис. 5.9: 36.6 - 35.1 = 1.5 дБ.
+db1 = @(v) reshape(20*log10(abs(squeeze(freqresp(Wrp1,v)))),1,[]);
+wb1 = [100 1000];     % третья и четвёртая частоты сопряжения
+Krp1 = KW*i*Kos/Kdp; L0 = 20*log10(Krp1);
+[Lmin1, wm1] = ep_floor(db1, wref1, wb1(1));
+drop = max(0, min(1.5, (L0-Lmin1)/2));
+lo = min(wref1, 0.001/T1zh); hi = wm1;
+for k = 1:60
+    v = sqrt(lo*hi);
+    if db1(v) > L0-drop, lo = v; else, hi = v; end
+end
+w1i = sqrt(lo*hi); w2i = w1i*10^((L0-Lmin1)/20);
+if drop == 0
+    warning('Нет спада относительно начального уровня. Проверьте T1ж.');
+    w1i = min(1/T1zh, wb1(1)); w2i = w1i;  % звенья сокращаются
+end
+T1i = 1/w1i; T2i = 1/w2i; T3i = 1/wb1(1); T4i = 1/wb1(2);`;
     return header('ЛР №5. Синтез аналогового регулятора положения (графоаналитический метод)', R) + params(R) + regParams(R) + `
 %% Желаемые ЛАЧХ
 Ke = sqrt(2)*Emax_deg*60/dAE;   KW = sqrt(2)*Wmax_deg*60/dAW;   w0 = sqrt(Ke);
 Ta = 1/w0*sqrt(Mk/(Mk-1));      Tb = sqrt(Mk*(Mk-1))/(w0*(Mk+1));
 h = (Mk+1)/(Mk-1);  wM = 1/(Tb*sqrt(h));
 fprintf('Ke = %.5g, KW = %.5g, w0 = %.4g, Ta = %.4g c, Tb = %.4g c, wм = %.4g\\n', Ke, KW, w0, Ta, Tb, wM);
-T1zh = ${m(l5.T1zh1)};   % для ν = 1 (T1ж >> 1/ωм)
+T0 = ${m(P.T0)};
+${desiredTime(R)}
 
 %% Неизменяемая часть: Wн(s) = Фкс(s)*Kдп/(i*s)  (как в примере 5.1)
 sys1 = tf(num_rc, den_rc);  sys2 = tf(Ktp, [Ttp 1]);  sys3 = tf(Kdv, [Te*Tm Tm 1]);
@@ -590,74 +660,104 @@ sys6 = feedback(sys4, sys5);
 sys7 = tf(Kdp, [i 0]);
 sys8 = sys6*sys7                    % W_н(s)
 
-${plotStyle}%% ===== ν = 2: ПИД-регулятор положения =====
+${plotStyle}%% Рис. 5.1. Запретная область и желаемые асимптотические ЛАЧХ
+% Частота задания по с. 97 и излом границы при двух разных допусках.
+wk = Emax_deg/Wmax_deg; wx = Ke/KW;
+mx = @(x) max(1, x);
+Lj2 = @(v) 20*log10(Ke*mx(v*Ta)./(v.^2.*mx(v*Tb)));
+Lj1 = @(v) 20*log10(KW*mx(v*Ta)./(v.*mx(v*T1zh).*mx(v*Tb)));
+Lb = @(v) 20*log10(min(KW./v, Ke./v.^2)/sqrt(2));
+Lk = Lb(wk); nodes = [wx 1/T1zh 1/Ta 1/Tb];
+gap1 = min(Lj1(nodes)-Lb(nodes)); gap2 = min(Lj2(nodes)-Lb(nodes));
+fprintf('Aк: ω = %.5g с^-1, L = %.5g дБ. Излом границы: %.5g с^-1\\n', wk, Lk, wx);
+fprintf('T1ж = %.6g с, запас ν=1: %.5g дБ, ν=2: %.5g дБ\\n', T1zh, gap1, gap2);
+if min(gap1,gap2) < 3, warning('Запас над границей меньше 3 дБ'); end
+% Частоты среза по фактическим пересечениям с осью.
+wc1 = exp(fzero(@(x) Lj1(exp(x)), log([min(KW,1/T1zh)*1e-3 max(KW,1/Tb)*1e3])));
+wc2 = Ke*Ta;
+wlo = min([wk wx 1/T1zh])/10; whi = max([KW 1/Tb wc1 wc2])*2;
+wv = unique([logspace(log10(wlo), log10(whi), 280) nodes wk wc1 wc2]);
+wz = wv(Lb(wv) > -30 | wv == wk | wv == wx);
+ytop = max(Lj2(wlo), Lj1(wlo)) + 8;
+figure('Name', 'Рис. 5.1. Запретная область и желаемые ЛАЧХ', 'Position', [100 100 960 540]);
+h1 = semilogx(wv, Lj2(wv), 'b', 'LineWidth', 1.5); hold on; grid on;
+h2 = semilogx(wv, Lj1(wv), '--', 'Color', [0.85 0.33 0.1], 'LineWidth', 1.5);
+h3 = semilogx(wz, Lb(wz), 'r', 'LineWidth', 1.2);
+for v = wz(1:4:end)
+    semilogx([v v/1.18], [Lb(v) Lb(v)-5], 'r', 'LineWidth', 0.7);
+end
+semilogx([wlo wk wk], [Lk Lk 0], 'k--', 'LineWidth', 0.7);
+semilogx([wlo KW], [Lj1(wlo) 0], ':', 'Color', [0.85 0.33 0.1]);
+semilogx([wlo w0], [Lj2(wlo) 0], 'b:');
+wg = 2*wlo;
+semilogx([wg wg], [Lb(wg) Lj1(wg)], 'k', 'LineWidth', 2);
+text(wg*1.1, Lj1(wg)+3, '3 дБ');
+semilogx([wlo whi], [0 0], 'k', 'LineWidth', 0.7);
+px = [wk 1/T1zh 1/Ta 1/Tb w0 wc2 KW];
+py = [Lk Lj1(1/T1zh) Lj2(1/Ta) Lj2(1/Tb) 0 0 0];
+pn = {'A_{к}', '\\omega_1', '\\omega_2', '\\omega_3', '\\omega_0', '\\omega_{c2}', 'K_{\\Omega}'};
+dx = [0 0 0.025 0.02 -0.02 -0.02 0]; dy = [-0.11 0.10 0.09 -0.09 -0.08 0.08 0.08];
+if abs(log10(wc1/wc2)) < 1e-8
+    pn{6} = '\\omega_c';
+else
+    px(end+1) = wc1; py(end+1) = 0; pn{end+1} = '\\omega_{c1}';
+    dx(end+1) = 0.01; dy(end+1) = 0.15;
+end
+if abs(log10(wx/wk)) > 1e-8
+    px(end+1) = wx; py(end+1) = Lb(wx); pn{end+1} = '\\omega_{\\times}';
+    dx(end+1) = -0.035; dy(end+1) = -0.06;
+    if wx > wk, dx(1) = -0.025; dx(end) = 0.015; dy(end) = -0.09; end
+end
+semilogx(px, py, 'ko', 'MarkerFaceColor', 'k', 'MarkerSize', 4);
+for k = 1:numel(px)
+    tx = px(k)*(whi/wlo)^dx(k); ty = py(k) + dy(k)*(ytop+40);
+    semilogx([px(k) tx], [py(k) ty], 'k', 'LineWidth', 0.6);
+    text(tx, ty, pn{k}, 'HorizontalAlignment', 'center', 'BackgroundColor', 'w');
+end
+text(wlo*2, -24, 'Запретная область', 'Color', 'r');
+xlim([wlo whi]); ylim([-40 ytop]);
+xlabel('\\omega, с^{-1}'); ylabel('L(\\omega), дБ');
+legend([h1 h2 h3], 'L_{ж}, \\nu = 2', 'L_{ж}, \\nu = 1', 'Граница запретной области', 'Location', 'northeast');
+hold off;
+
+%% ===== ν = 2: ПИД-регулятор положения =====
 Wzh2 = tf([Ke*Ta Ke], [Tb 1 0 0])
 Wrp2 = Wzh2/sys8                    % точная ПФ регулятора
-% Аппроксимация ЛАЧХ асимптотами (параметры из веб-утилиты):
-Krp2 = ${m(a2.K)}; T1 = ${m(a2.T1)}; T2 = ${m(a2.T2)}; T3 = ${m(a2.T3)};
+${pid}
+fprintf('ν=2: K = %.8g, частоты сопряжения (с^-1) = %.6g, %.6g, %.6g\\n', Krp2, 1/T1, 1/T2, 1/T3);
 Wrp2a = tf(Krp2*conv([T1 1], [T2 1]), conv([T1 0], [T3 1]))
-figure('Name', 'Рис. 5.2. ЛАЧХ регулятора положения, ν = 2'); ep_asym(Wrp2, Krp2, [T1 T2 T3], 2, ${m(a2.wref)});
+figure('Name', 'Рис. 5.2. ЛАЧХ регулятора положения, ν = 2', 'Position', [100 100 960 540]); ep_asym(Wrp2, Krp2, [T1 T2 T3], 2, ${m(a2.wref)});
 title('ЛАЧХ регулятора положения, ν = 2');
 L2 = Wrp2a*sys8;  Phi2 = feedback(L2, 1);
+[Mfact2, errSteady2] = ep_quality(Phi2, L2, 2, Emax);
+fprintf('Показатель колебательности M: %.5g, задано %.5g\\n', Mfact2, Mk);
+fprintf('Установившаяся ошибка: %.5g рад = %.4g угл. мин\\n', errSteady2, errSteady2*${P.deg57 ? '57' : '180/pi'}*60);
 figure('Name', 'Рис. 5.3. α(t), ν = 2'); [y_, t_] = step(Phi2, 4); plot(t_, y_); grid on; xlabel('t, c'); ylabel('\\alpha(t), рад'); ep_step(t_, y_, 1); title('Переходная характеристика по заданию, ν = 2');
 S2 = stepinfo(Phi2, 'SettlingTimeThreshold', 0.05); fprintf('ν=2: sigma = %.1f %%, tп (5 %%) = %.3g c\\n', S2.Overshoot, S2.SettlingTime);
 t = (0:1e-3:4)';
 e2 = lsim(feedback(1, L2), Emax*t.^2/2, t);
-fprintf('ν=2: ошибка при Emax*t^2/2: %.4g рад = %.3g угл.мин (треб. <= %g)\\n', e2(end), e2(end)*${P.deg57 ? '57' : '180/pi'}*60, dAE);
+fprintf('ν=2: ошибка в 4 с при Emax*t^2/2: %.4g рад = %.3g угл.мин (треб. <= %g)\\n', e2(end), e2(end)*${P.deg57 ? '57' : '180/pi'}*60, dAE);
 figure('Name', 'Рис. 5.4. Ошибка при εmax·t²/2'); plot(t, e2); xlabel('t, c'); ylabel('\\Delta\\alpha, рад'); title('Ошибка при квадратично возрастающем задании'); ep_end(t, e2, dAE/60/${P.deg57 ? '57' : '(180/pi)'});
 [GmA, PmA] = margin(L2); fprintf('ν=2: Lз = %.3g дБ, θз = %.3g град\\n', 20*log10(GmA), PmA);
 
 %% ===== ν = 1: интегро-дифференцирующий регулятор =====
 Wzh1 = tf([KW*Ta KW], conv(conv([T1zh 1], [Tb 1]), [1 0]))
 
-%% Запретная область и желаемые ЛАЧХ (рис. 5.1): асимптотические ЛАЧХ
-KWp = Wmax_deg*60/dAW;  Kep = Emax_deg*60/dAE;          % без множителя sqrt(2): граница области
-wk  = Kep/KWp;  Lk = 20*log10(KWp/wk);                  % контрольная точка A_к
-w0g = sqrt(Kep);  wc = Ke*Ta;
-mx  = @(x) max(1, x);
-L2  = @(v) 20*log10(Ke*mx(v*Ta)./(v.^2.*mx(v*Tb)));
-L1  = @(v) 20*log10(KW*mx(v*Ta)./(v.*mx(v*T1zh).*mx(v*Tb)));
-Lb  = @(v) 20*log10(min(KWp./v, Kep./v.^2));
-wlo = min(wk, 1/T1zh)/10;  whi = max(KWp, 1/Tb)*3;
-wv  = unique([logspace(log10(wlo), log10(whi), 200) 1/T1zh 1/Ta 1/Tb wk]);
-wz  = wv(Lb(wv) > -30);
-ytop = max(L2(wlo), L1(wlo)) + 8;
-figure('Name', 'Рис. 5.1. Запретная область и желаемые ЛАЧХ');
-h1 = semilogx(wv, L2(wv), 'b', 'LineWidth', 1.5); hold on; grid on;
-h2 = semilogx(wv, L1(wv), '--', 'Color', [0.85 0.33 0.1], 'LineWidth', 1.5);
-h3 = semilogx(wz, Lb(wz), 'r', 'LineWidth', 1.2);
-for v = wz(1:4:end)                                     % штриховка запретной области
-    semilogx([v v/1.18], [Lb(v) Lb(v) - 5], 'r');
-end
-semilogx([wlo wk wk], [Lk Lk -40], 'k--');              % L(wк) и wк
-semilogx([wk KWp], [Lk 0], 'k--');                      % -20 дБ/дек до K_Omega
-semilogx([wk wk], [Lk Lk + 3.01], 'k', 'LineWidth', 2);
-text(wk*1.1, Lk + 5, '3 дБ');
-semilogx([wlo whi], [0 0], 'k');
-px = [wk 1/T1zh 1/Ta 1/Tb wc w0g KWp];
-py = [Lk L1(1/T1zh) L2(1/Ta) L2(1/Tb) 0 0 0];
-pn = {'A_к', '\\omega_1', '\\omega_2', '\\omega_3', '\\omega_c', '\\omega_0', 'K_\\Omega'};
-semilogx(px, py, 'ko', 'MarkerFaceColor', 'k', 'MarkerSize', 5);
-for k = 1:numel(px)
-    dy = 3; if any(k == [1 2 6]), dy = -3; end
-    text(px(k)*1.06, py(k) + dy, pn{k});
-end
-text(wlo*2, -24, 'Запретная область', 'Color', 'r');
-xlim([wlo whi]); ylim([-40 ytop]);
-xlabel('\\omega, с^{-1}'); ylabel('L(\\omega), дБ');
-legend([h1 h2 h3], 'L_ж, \\nu = 2', 'L_ж, \\nu = 1', 'граница запретной области', 'Location', 'northeast');
-hold off;
-
 Wrp1 = Wzh1/sys8
-Krp1 = ${m(a1.K)}; T1i = ${m(a1.T1)}; T2i = ${m(a1.T2)}; T3i = ${m(a1.T3)}; T4i = ${m(a1.T4)};
+wref1 = min(0.01, 0.1/T1zh);
+${id}
+fprintf('ν=1: K = %.8g, частоты сопряжения (с^-1) = %.6g, %.6g, %.6g, %.6g\\n', Krp1, 1/T1i, 1/T2i, 1/T3i, 1/T4i);
 Wrp1a = tf(Krp1*conv([T2i 1], [T3i 1]), conv([T1i 1], [T4i 1]))
-figure('Name', 'Рис. 5.6. ЛАЧХ регулятора положения, ν = 1'); ep_asym(Wrp1, Krp1, [T1i T2i T3i T4i], 1, []);
+figure('Name', 'Рис. 5.6. ЛАЧХ регулятора положения, ν = 1', 'Position', [100 100 960 540]); ep_asym(Wrp1, Krp1, [T1i T2i T3i T4i], 1, wref1);
 title('ЛАЧХ регулятора положения, ν = 1');
 L1 = Wrp1a*sys8;  Phi1 = feedback(L1, 1);
-figure('Name', 'Рис. 5.7. α(t), ν = 1'); [y_, t_] = step(Phi1, 2); plot(t_, y_); grid on; xlabel('t, c'); ylabel('\\alpha(t), рад'); ep_step(t_, y_, 1); title('Переходная характеристика по заданию, ν = 1');
+[Mfact1, errSteady1] = ep_quality(Phi1, L1, 1, Wmax);
+fprintf('Показатель колебательности M: %.5g, задано %.5g\\n', Mfact1, Mk);
+fprintf('Установившаяся ошибка: %.5g рад = %.4g угл. мин\\n', errSteady1, errSteady1*${P.deg57 ? '57' : '180/pi'}*60);
+figure('Name', 'Рис. 5.7. α(t), ν = 1'); [y_, t_] = step(Phi1, 4); plot(t_, y_); grid on; xlabel('t, c'); ylabel('\\alpha(t), рад'); ep_step(t_, y_, 1); title('Переходная характеристика по заданию, ν = 1');
 S1 = stepinfo(Phi1, 'SettlingTimeThreshold', 0.05); fprintf('ν=1: sigma = %.1f %%, tп (5 %%) = %.3g c\\n', S1.Overshoot, S1.SettlingTime);
 e1 = lsim(feedback(1, L1), Wmax*t, t);
-fprintf('ν=1: ошибка при Wmax*t: %.4g рад = %.3g угл.мин (треб. <= %g)\\n', e1(end), e1(end)*${P.deg57 ? '57' : '180/pi'}*60, dAW);
+fprintf('ν=1: ошибка в 4 с при Wmax*t: %.4g рад = %.3g угл.мин (треб. <= %g)\\n', e1(end), e1(end)*${P.deg57 ? '57' : '180/pi'}*60, dAW);
 figure('Name', 'Рис. 5.8. Ошибка при Ωmax·t'); plot(t, e1); xlabel('t, c'); ylabel('\\Delta\\alpha, рад'); title('Ошибка при линейно возрастающем задании'); ep_end(t, e1, dAW/60/${P.deg57 ? '57' : '(180/pi)'});
 
 % Полные модели Simulink (рис. 5.5 и 5.10) — скрипты lr5_model_pid.m и lr5_model_id.m
@@ -695,7 +795,7 @@ figure('Name', 'Рис. ${lr}.${f0}. α(t), ν = ${nu}'); plot(t, A); xlabel('t,
 % 2) ${kind === 'pid' ? 'квадратично возрастающее задание εmax*t^2/2' : 'линейно возрастающее задание Ωmax*t'}
 set_param([mdl '/Step'], 'After', '0'); set_param([mdl '/${rIn}'], 'Slope', num2str(${inGain}, 10));
 out = sim(mdl, 'StopTime', '4'); e = out.get('e_pos');
-fprintf('${tag}, ν=${nu}: установившаяся ошибка = %.4g рад = %.3g угл. мин\\n', e.signals.values(end), e.signals.values(end)*${P.deg57 ? '57' : '180/pi'}*60);
+fprintf('${tag}, ν=${nu}: ошибка при t = 4 с равна %.4g рад = %.3g угл. мин\\n', e.signals.values(end), e.signals.values(end)*${P.deg57 ? '57' : '180/pi'}*60);
 figure('Name', 'Рис. ${lr}.${f0 + 1}. Ошибка, ν = ${nu}'); plot(e.time, e.signals.values); xlabel('t, c'); ylabel('\\Delta\\alpha, рад'); title('Ошибка при ${kind === 'pid' ? 'квадратично' : 'линейно'} возрастающем задании'); ep_end(e.time, e.signals.values, ${kind === 'pid' ? 'dAE' : 'dAW'}/60/${P.deg57 ? '57' : '(180/pi)'});
 % 3) ${kind === 'pid' ? 'квадратично' : 'линейно'} возрастающий момент сопротивления
 set_param([mdl '/${rIn}'], 'Slope', '0'); set_param([mdl '/${rMc}'], 'Slope', num2str(${mcGain}, 10));
@@ -714,7 +814,8 @@ save_system(mdl);
 T0 = ${m(P.T0)}; fs = 1/T0;
 Ke = sqrt(2)*Emax_deg*60/dAE;   KW = sqrt(2)*Wmax_deg*60/dAW;   w0 = sqrt(Ke);
 Ta = 1/w0*sqrt(Mk/(Mk-1));      Tb = sqrt(Mk*(Mk-1))/(w0*(Mk+1));
-T1zh = ${m(l5.T1zh1)};
+wM = 1/(Tb*sqrt((Mk+1)/(Mk-1)));
+${desiredTime(R)}
 
 %% Неизменяемая часть (КС настроен на ОМ)
 Phi_om = tf([Tf 1]/Kos, [2*TS^2 2*TS 1]);

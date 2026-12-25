@@ -49,7 +49,7 @@
     const data = [];
     curves.forEach((c, k) => {
       const col = c.color || th.c[k % th.c.length];
-      data.push({ x: c.w, y: c.mag, name: c.name || '', type: 'scatter', mode: 'lines', line: { color: col, width: 1.6, dash: c.dash || 'solid' }, xaxis: 'x', yaxis: 'y', hovertemplate: 'ω=%{x:.4g}<br>L=%{y:.3g} дБ<extra></extra>' });
+      data.push({ x: c.w, y: c.mag, name: c.name || '', type: 'scatter', mode: 'lines', line: { color: col, width: c.width || 1.6, dash: c.dash || 'solid' }, xaxis: 'x', yaxis: 'y', hovertemplate: 'ω=%{x:.4g}<br>L=%{y:.3g} дБ<extra></extra>' });
       if (c.ph) data.push({ x: c.w, y: c.ph, name: c.name || '', showlegend: false, type: 'scatter', mode: 'lines', line: { color: col, width: 1.6, dash: c.dash || 'solid' }, xaxis: 'x2', yaxis: 'y2', hovertemplate: 'ω=%{x:.4g}<br>φ=%{y:.4g}°<extra></extra>' });
     });
     if (opt.points) data.push({ x: opt.points.map(p => p.w), y: opt.points.map(p => p.L), type: 'scatter', mode: 'markers', marker: { color: th.fg, size: 7, symbol: 'square' }, showlegend: false, hoverinfo: 'skip', xaxis: 'x', yaxis: 'y' });
@@ -81,8 +81,11 @@
     if (opt.shapes) opt.shapes.forEach(s => shapes.push(s));
     if (opt.annotations) opt.annotations.forEach(a => ann.push(a));
     lay.shapes = shapes;
-    lay.annotations = ann.map(a => Object.assign({ font: { size: 11, color: th.fg }, bgcolor: th.paper, bordercolor: th.grid, borderpad: 3 }, a));
+    lay.annotations = ann.map(a => Object.assign({ arrowcolor: th.muted, arrowwidth: 0.9, font: { size: 11, color: th.fg }, bgcolor: th.paper, bordercolor: th.grid, borderpad: 3 }, a));
     if (opt.yrange) lay.yaxis.range = opt.yrange;
+    if (opt.xrange) Object.assign(lay.xaxis, {
+      range: opt.xrange.map(Math.log10), dtick: 1, minor: { dtick: 'D1', showgrid: true, gridcolor: th.grid, griddash: 'dot', ticks: 'inside' }
+    });
     prep(el); return Plotly.react(el, data, lay, config);
   }
   function nyquist(el, re, im, opt) {
@@ -133,18 +136,20 @@
     d.bound.w.forEach((w, k) => { if (k % 4 === 0) { hx.push(w, w / 1.18, null); hy.push(d.bound.mag[k], d.bound.mag[k] - 5, null); } });
     const data = [line(d.bound.w, d.bound.mag, th.zoneLine, 1.6, 'solid', 'Граница запретной области'), line(hx, hy, th.zoneLine, 1)];
     d.curves.forEach((c, k) => data.push({ x: c.w, y: c.mag, type: 'scatter', mode: 'lines', name: c.name, line: { color: th.c[k], width: 1.7, dash: c.dash || 'solid' }, hovertemplate: 'ω=%{x:.4g}<br>L=%{y:.3g} дБ<extra></extra>' }));
-    // пунктир: L(ωк), ωк и продолжение −20 дБ/дек до KΩ
-    data.push(line([d.wlo, d.wk, d.wk], [d.Lk, d.Lk, d.yr[0]], th.muted, 1, 'dash'));
-    data.push(line([d.wk, d.KWp], [d.Lk, 0], th.muted, 1, 'dash'));
-    data.push(line([d.wk, d.wk], [d.Lk, d.Lk + 3.01], th.fg, 2));
-    data.push({ x: d.pts.map(p => p.w), y: d.pts.map(p => p.L), type: 'scatter', mode: 'markers', marker: { color: th.fg, size: 6 }, showlegend: false, hoverinfo: 'x' });
+    // Продолжения начальных асимптот пересекают ось при KΩ и √Kε.
+    data.push(line([d.wlo, d.wk, d.wk], [d.Lk, d.Lk, 0], th.muted, 1, 'dash'));
+    data.push(line([d.wlo, d.KW], [d.curves[1].mag[0], 0], th.c[1], 0.9, 'dot'));
+    data.push(line([d.wlo, d.w0], [d.curves[0].mag[0], 0], th.c[0], 0.9, 'dot'));
+    data.push(line([d.wg, d.wg], d.gap, th.fg, 2));
+    data.push({ x: d.pts.map(p => p.w), y: d.pts.map(p => p.L), text: d.pts.map(p => p.text), type: 'scatter', mode: 'markers', marker: { color: th.fg, size: 6 }, showlegend: false, hovertemplate: '%{text}<br>ω=%{x:.5g} с⁻¹<br>L=%{y:.4g} дБ<extra></extra>' });
     const lay = baseLayout(th, opt.h || 420); lay.showlegend = true; lay.margin.t = 30; lay.hovermode = 'closest';
     lay.xaxis = axis(th, 'ω, с⁻¹', { type: 'log', exponentformat: 'power' });
+    lay.xaxis.range = [Math.log10(d.wlo), Math.log10(d.whi)];
     lay.yaxis = axis(th, 'L(ω), дБ', { range: d.yr });
     lay.shapes = [{ type: 'line', xref: 'paper', x0: 0, x1: 1, yref: 'y', y0: 0, y1: 0, line: { color: th.muted, width: 1 } }];
-    const note = (w, L, text, ax, ay) => ({ x: Math.log10(w), y: L, xref: 'x', yref: 'y', text, showarrow: true, arrowwidth: 0.7, arrowhead: 0, ax, ay, font: { size: 11, color: th.fg } });
+    const note = (w, L, text, ax, ay) => ({ x: Math.log10(w), y: L, xref: 'x', yref: 'y', text, showarrow: true, arrowwidth: 0.8, arrowhead: 0, arrowcolor: th.fg, ax, ay, bgcolor: th.paper, borderpad: 1, font: { size: 11, color: th.fg } });
     lay.annotations = d.pts.map(p => note(p.w, p.L, p.text, p.ax, p.ay));
-    lay.annotations.push(note(d.wk, d.Lk + 1.5, '3 дБ', 34, -30), { x: Math.log10(d.wlo * 4), y: d.yr[0] + 16, xref: 'x', yref: 'y', text: 'Запретная область', showarrow: false, font: { size: 12, color: th.zoneLine } });
+    lay.annotations.push(note(d.wg, (d.gap[0] + d.gap[1]) / 2, '3 дБ', 42, -24), { x: Math.log10(d.wlo * 4), y: d.yr[0] + 16, xref: 'x', yref: 'y', text: 'Запретная область', xanchor: 'left', showarrow: false, font: { size: 12, color: th.zoneLine } });
     prep(el); return Plotly.react(el, data, lay, config);
   }
 

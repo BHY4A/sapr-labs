@@ -519,22 +519,36 @@
     const Tb = Math.sqrt(M * (M - 1)) / (w0 * (M + 1));
     const h = (M + 1) / (M - 1);
     const wM = 1 / (Tb * Math.sqrt(h));
-    // T1ж: по методичке принимается 2 с (T1ж >> 1/ωм); если при этом частота среза желаемой ЛАЧХ
-    // ωс ≈ KΩ·T2ж/T1ж выходит за полосу контура скорости, T1ж увеличивается
-    const wcLim = Math.min(0.1 / P.T0, 1.5 / R.lr3.TS);
-    let T1zhAuto = Math.max(2, KW * Ta / wcLim);
-    if (T1zhAuto > 2) T1zhAuto = Math.ceil(T1zhAuto * 2) / 2;
-    let T1zh1 = P.T1zh === 'auto' || P.T1zh === '' || P.T1zh == null ? T1zhAuto : +P.T1zh;
+    // Пример 5.2: 2 с — начальное значение, (5.9) требует T1ж >> 1/ωм.
+    // На участке −40 дБ/дек нужно KΩ/T1ж ≥ Kε, чтобы сохранить запас √2.
+    const wcLim = Math.min(0.1 / P.T0, 1.5 / TS);
+    const tBand = Math.ceil(2 * KW * Ta / wcLim) / 2;
+    const tMax = KW / Ke;
+    const T1zhAuto = Math.min(Math.max(2, tBand, 5 / wM), tMax);
+    const autoTime = P.T1zh === 'auto' || P.T1zh === '' || P.T1zh == null;
+    const T1zh1 = autoTime ? T1zhAuto : +P.T1zh;
+    const zone = desiredBode(P, KW, Ke, T1zh1, Ta, Tb);
+    const { wk, Lk, wx, wc1, wc2, gap1, gap2 } = zone;
     L5.h('5.1. Запретная область желаемой ЛАЧХ');
-    L5.lead('Требования к точности (ошибки Δα<sub>Ω</sub> и Δα<sub>ε</sub> при Ω<sub>max</sub> и ε<sub>max</sub>) задают запретную область: желаемая ЛАЧХ разомкнутого контура положения должна проходить не ниже контрольной точки A<sub>к</sub> (рис. 5.1), с запасом 3 дБ.')
-    const wk = (P.E) / (P.W);
+    L5.p('При гармоническом задании частоту контрольной точки A<sub>к</sub> определяем по максимальным скорости и ускорению. Угловые ошибки переводим из минут в градусы делением на 60.');
     L5.eq('\\omega_к', '\\dfrac{\\varepsilon_{max}}{\\Omega_{max}}', `\\dfrac{${n(P.E)}}{${n(P.W)}}`, wk, 'с⁻¹');
-    L5.eq('L(\\omega_к)', '20\\lg\\dfrac{\\Omega^2_{max}}{\\varepsilon_{max}\\Delta\\alpha_\\varepsilon}', `20\\lg\\dfrac{${n(P.W)}^2\\cdot 60}{${n(P.E)}\\cdot ${n(P.dAE)}}`, 20 * Math.log10(P.W * P.W * 60 / (P.E * P.dAE)), 'дБ');
-    L5.h('5.2. Астатизм второго порядка (ν = 2) — ПИД-регулятор положения');
-    L5.lead('Пример 5.1. Желаемая ПФ (5.6) строится по коэффициенту по ускорению K<sub>ε</sub> и показателю колебательности M; регулятор находится как W<sub>рп</sub> = W<sub>ж</sub>/W<sub>н</sub>, а его ЛАЧХ аппроксимируется асимптотами — получается ПИД-регулятор.');
+    L5.p('В формуле (5.3) задана одна допустимая ошибка. Для двух допусков из таблицы П.8 строим нижнюю огибающую двух прямых с наклонами −20 и −40 дБ/дек. На частоте ω<sub>к</sub> это соответствует большему из двух допусков.');
+    L5.tex('L_{гр}(\\omega)=20\\lg\\min\\left(\\dfrac{\\Omega_{max}}{\\omega\\Delta\\alpha_\\Omega},\\dfrac{\\varepsilon_{max}}{\\omega^2\\Delta\\alpha_\\varepsilon}\\right)');
+    L5.eq('L(\\omega_к)', '20\\lg\\dfrac{\\Omega^2_{max}}{\\varepsilon_{max}\\Delta\\alpha_{max}}', `20\\lg\\dfrac{${n(P.W)}^2\\cdot 60}{${n(P.E)}\\cdot ${n(Math.max(P.dAW, P.dAE))}}`, Lk, 'дБ');
+    L5.p('Для запаса 3 дБ коэффициенты передачи по скорости и ускорению увеличиваем в √2 раза по формулам (5.4) и (5.5).');
+    L5.eq('K_\\Omega', '\\sqrt2\\,\\dfrac{\\Omega_{max}}{\\Delta\\alpha_\\Omega}', `\\sqrt2\\cdot\\dfrac{${n(P.W)}\\cdot 60}{${n(P.dAW)}}`, KW, 'с⁻¹');
     L5.eq('K_\\varepsilon', '\\sqrt2\\,\\dfrac{\\varepsilon_{max}}{\\Delta\\alpha_\\varepsilon}', `\\sqrt2\\cdot\\dfrac{${n(P.E)}\\cdot 60}{${n(P.dAE)}}`, Ke, 'с⁻²');
     L5.eq('\\omega_0', '\\sqrt{K_\\varepsilon}', `\\sqrt{${n(Ke)}}`, w0, 'с⁻¹');
-    L5.p('Угловые ошибки переведены в градусы делением на 60, поэтому в формулах K<sub>ε</sub>, K<sub>Ω</sub> присутствует множитель 60.');
+    L5.eq('\\omega_{\\times}', '\\dfrac{K_\\varepsilon}{K_\\Omega}', `\\dfrac{${n(Ke)}}{${n(KW)}}`, wx, 'с⁻¹');
+    L5.p(P.dAE === P.dAW ? 'При равных допусках излом границы совпадает с точкой A<sub>к</sub>.' : 'Излом границы при ω<sub>×</sub> и контрольная точка A<sub>к</sub> находятся на разных частотах из-за различия допусков.');
+    L5.plot('lr5_zh', 'Запретная область и желаемые ЛАЧХ (ν = 2 и ν = 1)');
+    L5.p(`Минимальный запас над границей по асимптотам составляет ${fnum(gap2)} дБ при ν = 2 и ${fnum(gap1)} дБ при ν = 1. Частоты среза по пересечению с уровнем 0 дБ равны ${fnum(wc2)} и ${fnum(wc1)} с⁻¹ соответственно.`);
+    if (gap1 < 3 || gap2 < 3) {
+      const msg = Math.min(gap1, gap2) < 0 ? 'Желаемая ЛАЧХ заходит в запретную область.' : 'Запас над границей меньше 3 дБ.';
+      L5.note(msg + ' Проверьте T<sub>1ж</sub> и исходные данные.', 'warn').rep(msg);
+    }
+    L5.h('5.2. Астатизм второго порядка (ν = 2) — ПИД-регулятор положения');
+    L5.lead('Пример 5.1. Желаемая ПФ (5.6) строится по коэффициенту по ускорению K<sub>ε</sub> и показателю колебательности M; регулятор находится как W<sub>рп</sub> = W<sub>ж</sub>/W<sub>н</sub>, а его ЛАЧХ аппроксимируется асимптотами — получается ПИД-регулятор.');
     L5.tex('W_ж(s)=\\dfrac{K_\\varepsilon(T_{1ж}s+1)}{s^2(T_{2ж}s+1)}');
     L5.eq('T_{1ж}', '\\dfrac{1}{\\omega_0}\\sqrt{\\dfrac{M}{M-1}}', `\\dfrac{1}{${n(w0)}}\\sqrt{\\dfrac{${n(M)}}{${n(M)}-1}}`, Ta, 'с');
     L5.eq('T_{2ж}', '\\dfrac{\\sqrt{M(M-1)}}{\\omega_0(M+1)}', `\\dfrac{\\sqrt{${n(M)}(${n(M)}-1)}}{${n(w0)}(${n(M)}+1)}`, Tb, 'с');
@@ -546,15 +560,14 @@
     L5.tex('W_н(s)=' + tfTex(normTf(Wn5)));
     const Wrp2x = NC.tfdiv(Wzh2, Wn5);
     L5.tex('W_{рп}(s)=\\dfrac{W_ж(s)}{W_н(s)}=' + tfTex(normTf(Wrp2x)));
-    const ap2 = approxPID(Wrp2x, Ta, Tb, Ke, i, Kos, Kdp, TS, P);
+    const ap2 = approxPID(Wrp2x, P);
     L5.plot('lr5_bode_pid', 'ЛАЧХ регулятора положения (ν = 2) и её асимптотическая аппроксимация');
-    L5.p('ЛАЧХ регулятора аппроксимируем четырьмя асимптотами с наклонами −20, 0, +20 и 0 дБ/дек — это ПИД-регулятор' + (ap2.manual ? ' (параметры аппроксимации заданы вручную).' : '. Порядок построения асимптот:'));
-    if (ap2.manual) L5.rep('ЛАЧХ регулятора аппроксимируем четырьмя асимптотами с наклонами −20, 0, +20 и 0 дБ/дек — это ПИД-регулятор.');
-    if (!ap2.manual) {
-      L5.p(`• низкочастотная асимптота −20 дБ/дек проводится через точку ЛАЧХ на частоте ω = ${fnum(ap2.wref, 3)} с⁻¹: L = ${fnum(ap2.Lref, 4)} дБ;<br>• горизонтальная асимптота — по минимуму ЛАЧХ: L<sub>min</sub> = ${fnum(ap2.Lmin, 4)} дБ при ω = ${fnum(ap2.wmin, 4)} с⁻¹;<br>• ω<sub>1</sub> — пересечение первых двух асимптот; ω<sub>2</sub> — частота, где ЛАЧХ поднимается на 3 дБ над L<sub>min</sub>; ω<sub>3</sub> = N·ω<sub>2</sub> (N = ${fnum(P.Nr)}) — ограничение дифференцирующей составляющей.`);
-      L5.eq('\\dfrac{K_{рп}}{T_1}', '\\omega\\cdot 10^{L(\\omega)/20}', `${n(ap2.wref)}\\cdot 10^{${n(ap2.Lref)}/20}`, ap2.K / ap2.T1, 'с⁻¹');
-      L5.eq('K_{рп}', '10^{L_{min}/20}', `10^{${n(ap2.Lmin)}/20}`, ap2.K, '');
-      L5.eq('\\omega_1', '\\dfrac{K_{рп}/T_1}{K_{рп}}', `\\dfrac{${n(ap2.K / ap2.T1)}}{${n(ap2.K)}}`, 1 / ap2.T1, 'с⁻¹');
+    L5.p('Для ПИД-регулятора наклоны четырёх асимптот составляют −20, 0, +20 и 0 дБ/дек. Квадратами отмечены отсчёты на точной ЛАЧХ.');
+    if (ap2.manual) L5.p('Коэффициент передачи и частоты сопряжения заданы вручную.');
+    else {
+      L5.p(`По формуле (5.15) проводим первую асимптоту через точку точной ЛАЧХ при ω = 1 с⁻¹. Её ордината равна ${fnum(ap2.Lref)} дБ. Среднюю горизонталь проводим через минимум ${fnum(ap2.Lmin)} дБ при ω = ${fnum(ap2.wmin)} с⁻¹. Их пересечение даёт ω<sub>1</sub>. Частоты начала подъёма и его ограничения принимаем равными 100 и 1000 с⁻¹, как в примере 5.1.`);
+      L5.eq('\\dfrac{K_{рп}}{T_1}', '10^{L(1)/20}', `10^{${n(ap2.Lref)}/20}`, ap2.KI, 'с⁻¹');
+      L5.eq('\\omega_1', '\\dfrac{K_{рп}/T_1}{10^{L_{min}/20}}', `\\dfrac{${n(ap2.KI)}}{10^{${n(ap2.Lmin)}/20}}`, 1 / ap2.T1, 'с⁻¹');
     }
     L5.tex(`\\omega_1=${n(1 / ap2.T1)};\\quad \\omega_2=${n(1 / ap2.T2)};\\quad \\omega_3=${n(1 / ap2.T3)}\\ с^{-1}`);
     L5.tex(`T_1=\\dfrac{1}{\\omega_1}=${n(ap2.T1)}\\ с;\\quad T_2=\\dfrac{1}{\\omega_2}=${n(ap2.T2)}\\ с;\\quad T_3=\\dfrac{1}{\\omega_3}=${n(ap2.T3)}\\ с`);
@@ -568,30 +581,41 @@
 
     L5.h('5.3. Астатизм первого порядка (ν = 1) — интегро-дифференцирующий регулятор');
     L5.lead('Пример 5.2. Желаемая ПФ строится по коэффициенту по скорости K<sub>Ω</sub>; T<sub>1ж</sub> выбирается много больше 1/ω<sub>м</sub>, чтобы среднечастотный участок имел максимальный запас по фазе.');
-    L5.eq('K_\\Omega', '\\sqrt2\\,\\dfrac{\\Omega_{max}}{\\Delta\\alpha_\\Omega}', `\\sqrt2\\cdot\\dfrac{${n(P.W)}\\cdot 60}{${n(P.dAW)}}`, KW, 'с⁻¹');
     L5.tex('W_ж(s)=\\dfrac{K_\\Omega(T_{2ж}s+1)}{s(T_{1ж}s+1)(T_{3ж}s+1)}');
     L5.eq('T_{2ж}', '\\dfrac{1}{\\omega_0}\\sqrt{\\dfrac{M}{M-1}}', null, Ta, 'с');
     L5.eq('T_{3ж}', '\\dfrac{\\sqrt{M(M-1)}}{\\omega_0(M+1)}', null, Tb, 'с');
     L5.eq('h', '\\dfrac{M+1}{M-1}', `\\dfrac{${n(M)}+1}{${n(M)}-1}`, h, '');
     L5.eq('\\omega_м', '\\dfrac{1}{T_{3ж}\\sqrt h}', `\\dfrac{1}{${n(Tb)}\\sqrt{${n(h)}}}`, wM, 'с⁻¹');
-    L5.p(`Условие T<sub>1ж</sub> ≫ 1/ω<sub>м</sub> = ${fnum(1 / wM)} с. Принимаем T<sub>1ж</sub> = ${fnum(T1zh1)} с` + ((P.T1zh === 'auto' && T1zh1 > 2) ? ` (вместо 2 с, принятых в методичке: при T<sub>1ж</sub> = 2 с частота среза K<sub>Ω</sub>T<sub>2ж</sub>/T<sub>1ж</sub> = ${fnum(KW * Ta / 2, 3)} с⁻¹ превысила бы допустимую ${fnum(wcLim, 3)} с⁻¹ для контура скорости и периода T<sub>0</sub>).` : '.'));
-    L5.rep(`Из условия T<sub>1ж</sub> ≫ 1/ω<sub>м</sub> = ${fnum(1 / wM)} с принимаем T<sub>1ж</sub> = ${fnum(T1zh1)} с` + (T1zh1 > 2 ? `, при этом частота среза желаемой ЛАЧХ не превышает ${fnum(wcLim, 3)} с⁻¹ и остаётся в пределах полосы пропускания контура скорости.` : '.'));
-    L5.eq('\\omega_с', '\\dfrac{K_\\Omega T_{2ж}}{T_{1ж}}', `\\dfrac{${n(KW)}\\cdot ${n(Ta)}}{${n(T1zh1)}}`, KW * Ta / T1zh1, 'с⁻¹');
-    if (T1zh1 < 5 / wM) L5.note('T<sub>1ж</sub> выбрана недостаточно большой по сравнению с 1/ω<sub>м</sub>.', 'warn');
+    L5.p(`По условию (5.9) T<sub>1ж</sub> ≫ 1/ω<sub>м</sub> = ${fnum(1 / wM)} с. На участке с наклоном −40 дБ/дек для запаса 3 дБ требуется K<sub>Ω</sub>/T<sub>1ж</sub> ≥ K<sub>ε</sub>.`);
+    L5.eq('T_{1ж,max}', '\\dfrac{K_\\Omega}{K_\\varepsilon}', `\\dfrac{${n(KW)}}{${n(Ke)}}`, tMax, 'с');
+    const whyT = !autoTime ? 'Значение задано вручную.' : T1zh1 < 2 ? 'Значение ограничено сверху отношением K<sub>Ω</sub>/K<sub>ε</sub> для сохранения запаса 3 дБ.' :
+      T1zh1 > 2 ? 'Значение увеличено с учётом частоты среза контура и условия (5.9).' : 'Выбрано значение из примера 5.2.';
+    L5.p(`Принимаем T<sub>1ж</sub> = ${fnum(T1zh1)} с. ${whyT} Отношение ω<sub>м</sub> к первой частоте сопряжения составляет ${fnum(wM * T1zh1)}.`);
+    if (T1zh1 < 5 / wM) L5.note('Частоты различаются менее чем в 5 раз. Проверьте условие (5.9).', 'warn');
+    if (wc1 > wcLim) L5.note('Частота среза выходит за расчётный ориентир для контура скорости и периода квантования.', 'warn');
+    L5.tex(`\\omega_1=\\dfrac{1}{T_{1ж}}=${n(1 / T1zh1)},\\quad\\omega_2=\\dfrac{1}{T_{2ж}}=${n(1 / Ta)},\\quad\\omega_3=\\dfrac{1}{T_{3ж}}=${n(1 / Tb)}\\ с^{-1}`);
+    L5.p('Частоту среза определяем на том участке асимптотической ЛАЧХ, который пересекает ось частот.');
+    L5.eq('\\omega_с', zone.cutFormula, null, wc1, 'с⁻¹');
     const Wzh1 = NC.tf([KW * Ta, KW], NC.convMany([[T1zh1, 1], [Tb, 1], [1, 0]]));
     L5.tex(`W_ж(s)=\\dfrac{${n(KW)}(${n(Ta)}s+1)}{s(${n(T1zh1)}s+1)(${n(Tb)}s+1)}=` + tfTex(Wzh1));
-    L5.plot('lr5_zh', 'Запретная область и желаемые ЛАЧХ (ν = 2 и ν = 1)');
     const Wrp1x = NC.tfdiv(Wzh1, Wn5);
     L5.tex('W_{рп}(s)=\\dfrac{W_ж(s)}{W_н(s)}=' + tfTex(normTf(Wrp1x)));
-    const ap1 = approxID(Wrp1x, Ta, Tb, T1zh1, KW, i, Kos, Kdp, TS, P);
+    const ap1 = approxID(Wrp1x, T1zh1, KW * i * Kos / Kdp, P);
     L5.plot('lr5_bode_id', 'ЛАЧХ регулятора положения (ν = 1) и её асимптотическая аппроксимация');
-    L5.p('ЛАЧХ аппроксимируем пятью асимптотами с наклонами 0, −20, 0, +20, 0 дБ/дек — интегро-дифференцирующий регулятор' + (ap1.manual ? ' (параметры аппроксимации заданы вручную).' : '. Порядок построения:'));
-    if (ap1.manual) L5.rep('ЛАЧХ аппроксимируем пятью асимптотами с наклонами 0, −20, 0, +20, 0 дБ/дек — интегро-дифференцирующий регулятор.');
-    if (!ap1.manual) {
-      L5.p(`• низкочастотная асимптота — уровень L<sub>0</sub> = 20lg K<sub>рп</sub> = ${fnum(ap1.L0, 4)} дБ (K<sub>рп</sub> = K<sub>Ω</sub>iK<sub>ос</sub>/K<sub>дп</sub>);<br>• ω<sub>1</sub> — частота, где ЛАЧХ опускается на 3 дБ ниже L<sub>0</sub>;<br>• средняя горизонтальная асимптота — по минимуму ЛАЧХ L<sub>min</sub> = ${fnum(ap1.Lmin, 4)} дБ (ω = ${fnum(ap1.wmin, 4)} с⁻¹), ω<sub>2</sub> = ω<sub>1</sub>·10<sup>(L<sub>0</sub>−L<sub>min</sub>)/20</sup>;<br>• ω<sub>3</sub> — подъём ЛАЧХ на 3 дБ над L<sub>min</sub>; ω<sub>4</sub> = N·ω<sub>3</sub>.`);
+    if (!ap1.manual && !ap1.drop) {
+      const msg = 'При выбранной T<sub>1ж</sub> на участке до 100 с⁻¹ нет спада ниже начального уровня. Две первые постоянные времени совпадают и соответствующие звенья сокращаются. Для пяти асимптот требуется изменить T<sub>1ж</sub> или задать сопряжения вручную.';
+      L5.note(msg, 'warn').rep(msg);
+    } else L5.p('Для интегро-дифференцирующего регулятора наклоны пяти асимптот составляют 0, −20, 0, +20 и 0 дБ/дек.');
+    if (!ap1.manual && ap1.drop) {
+      L5.p(`Начальная горизонталь имеет уровень ${fnum(ap1.L0)} дБ. На рисунке 5.9 практикума у первого излома уровень снижается с 36,6 до 35,1 дБ. Для автоматического выбора ω<sub>1</sub> используем этот графический ориентир${ap1.drop < 1.5 ? ', уменьшив спад до половины глубины минимума' : ''}.`);
       L5.eq('K_{рп}', '\\dfrac{K_\\Omega\\,i\\,K_{ос}}{K_{дп}}', `\\dfrac{${n(KW)}\\cdot ${n(i)}\\cdot ${n(Kos)}}{${n(Kdp)}}`, ap1.K, '');
-      L5.eq('\\omega_2', '\\omega_1\\cdot 10^{(L_0-L_{min})/20}', `${n(1 / ap1.T1)}\\cdot 10^{(${n(ap1.L0)}-${n(ap1.Lmin)})/20}`, 1 / ap1.T2, 'с⁻¹');
-    } else L5.eq('K_{рп}', '', null, ap1.K, '');
+      L5.tex(`L(\\omega_1)=L_0-${n(ap1.drop)}=${n(ap1.L0 - ap1.drop)}\\ дБ`);
+      L5.p(`От ω<sub>1</sub> проводим прямую с наклоном −20 дБ/дек до пересечения с горизонталью на уровне минимума ${fnum(ap1.Lmin)} дБ при ω = ${fnum(ap1.wmin)} с⁻¹. Восходящий участок от 100 до 1000 с⁻¹ принимаем по примеру 5.2. При ω<sub>4</sub> = 1000 с⁻¹ асимптота переходит в горизонталь.`);
+      L5.eq('\\omega_2', '\\omega_1\\cdot 10^{(L_0-L_{min})/20}', `${n(1 / ap1.T1)}\\cdot 10^{(${n(ap1.L0)}-(${n(ap1.Lmin)}))/20}`, 1 / ap1.T2, 'с⁻¹');
+    } else {
+      if (ap1.manual) L5.p('Коэффициент передачи и частоты сопряжения заданы вручную.');
+      L5.eq('K_{рп}', '', null, ap1.K, '');
+    }
     L5.tex(`\\omega_1=${n(1 / ap1.T1)};\\quad \\omega_2=${n(1 / ap1.T2)};\\quad \\omega_3=${n(1 / ap1.T3)};\\quad \\omega_4=${n(1 / ap1.T4)}\\ с^{-1}`);
     L5.tex(`T_1=\\dfrac1{\\omega_1}=${n(ap1.T1)}\\ с;\\quad T_2=\\dfrac1{\\omega_2}=${n(ap1.T2)}\\ с;\\quad T_3=\\dfrac1{\\omega_3}=${n(ap1.T3)}\\ с;\\quad T_4=\\dfrac1{\\omega_4}=${n(ap1.T4)}\\ с`);
     L5.tex(`W_{рп}(s)=\\dfrac{K_{рп}(T_2s+1)(T_3s+1)}{(T_1s+1)(T_4s+1)}=\\dfrac{${n(ap1.K)}(${n(ap1.T2)}s+1)(${n(ap1.T3)}s+1)}{(${n(ap1.T1)}s+1)(${n(ap1.T4)}s+1)}`);
@@ -601,7 +625,7 @@
     L5.plot('lr5_mc_id', 'Моментная составляющая ошибки при Mc = Ṁc⁰·t');
     L5.simres('sr_lr5_id', 'Результаты моделирования, ν = 1');
     R.L5 = L5;
-    R.lr5 = { Kdp, Ke, KW, w0, Ta, Tb, h, wM, T1zh1, T1zhAuto, wcLim, wk, Wzh2, Wzh1, Phi, Wn5, Wrp2x, Wrp1x, ap2, ap1 };
+    R.lr5 = { Kdp, Ke, KW, w0, Ta, Tb, h, wM, T1zh1, T1zhAuto, wcLim, wk, Lk, zone, Wzh2, Wzh1, Phi, Wn5, Wrp2x, Wrp1x, ap2, ap1 };
 
     /* ======================= ЛР6 ======================= */
     const L6 = new Report();
@@ -651,7 +675,7 @@
     L6.eq('T_{3ж}', '\\dfrac{\\sqrt{M(M-1)}}{\\omega_0(M+1)}', null, Tb, 'с');
     L6.eq('h', '\\dfrac{M+1}{M-1}', `\\dfrac{${n(M)}+1}{${n(M)}-1}`, h, '');
     L6.eq('\\omega_м', '\\dfrac{1}{T_{3ж}\\sqrt h}', `\\dfrac{1}{${n(Tb)}\\sqrt{${n(h)}}}`, wM, 'с⁻¹');
-    L6.p(`Из условия T<sub>1ж</sub> ≫ 1/ω<sub>м</sub> = ${fnum(1 / wM)} с принимаем T<sub>1ж</sub> = ${fnum(T1zh1)} с.`);
+    L6.p(`Для ν = 1 принимаем T<sub>1ж</sub> = ${fnum(T1zh1)} с. ${whyT} При этом 1/ω<sub>м</sub> = ${fnum(1 / wM)} с, запас над границей по асимптотам равен ${fnum(gap1)} дБ.`);
     L6.tex(`W_ж(s)=\\dfrac{${n(KW)}(${n(Ta)}s+1)}{s(${n(T1zh1)}s+1)(${n(Tb)}s+1)}`);
     L6.tex(`W_{рп}(s)=\\dfrac{K_\\Omega iK_{ос}}{K_{дп}}\\cdot\\dfrac{(T_{2ж}s+1)(2T_\\Sigma^2s^2+2T_\\Sigma s+1)}{(T_{1ж}s+1)(T_{3ж}s+1)(T_фs+1)}`);
     L6.tex('W_{рп}(s)\\ (\\mathrm{minreal})=' + tfTex(Wrp61));
@@ -697,6 +721,32 @@
     return { C1, C2, R3c, R2c, R1c, R1, R2, R3, Kact: R3 / (R1 + R2) };
   }
 
+  // Рис. 5.1. Одни и те же функции для текста, проверки запаса и графика.
+  function desiredBode(P, KW, Ke, T, Ta, Tb) {
+    const db = x => 20 * Math.log10(x), mx = x => Math.max(1, x);
+    const wk = P.E / P.W, wx = Ke / KW;
+    const bound = w => db(Math.min(KW / w, Ke / (w * w)) / Math.SQRT2);
+    const L1 = w => db(KW * mx(w * Ta) / (w * mx(w * T) * mx(w * Tb)));
+    const L2 = w => db(Ke * mx(w * Ta) / (w * w * mx(w * Tb)));
+    // Между изломами разность линейна по lg ω. Достаточно проверить узлы.
+    const nodes = [wx, 1 / T, 1 / Ta, 1 / Tb];
+    const gap = L => Math.min(...nodes.map(w => L(w) - bound(w)));
+    // Выбор ветви (5.8) на пересечении с осью, в том числе при ручном T.
+    const wcMid = KW * Ta / T;
+    let wc1, cutFormula;
+    if (L1(1 / T) < 0) {
+      wc1 = KW; cutFormula = 'K_\\Omega';
+      if (L1(1 / Tb) > 0) { wc1 = KW * Ta / Tb; cutFormula = 'K_\\Omega T_{2ж}/T_{3ж}'; }
+    } else if (L1(1 / Ta) < 0) {
+      wc1 = Math.sqrt(KW / T); cutFormula = '\\sqrt{K_\\Omega/T_{1ж}}';
+    } else if (wcMid <= 1 / Tb) {
+      wc1 = wcMid; cutFormula = '\\dfrac{K_\\Omega T_{2ж}}{T_{1ж}}';
+    } else {
+      wc1 = Math.sqrt(wcMid / Tb); cutFormula = '\\sqrt{\\dfrac{K_\\Omega T_{2ж}}{T_{1ж}T_{3ж}}}';
+    }
+    return { wk, Lk: bound(wk), wx, bound, L1, L2, gap1: gap(L1), gap2: gap(L2), wc1, wc2: Ke * Ta, cutFormula };
+  }
+
   /* ---------- аппроксимация ЛАЧХ регулятора положения ---------- */
   function magDb(sys, w) { return 20 * Math.log10(NC.C.abs(NC.freq(sys, w))); }
   // минимум ЛАЧХ (среднечастотный «пол») на интервале [wa, wb]
@@ -705,50 +755,40 @@
     let best = { L: Infinity, w: wa };
     for (const w of ws) { const L = magDb(sys, w); if (L < best.L) best = { L, w }; }
     // уточнение золотым сечением в лог. масштабе
-    let a = Math.log(best.w / 1.02), b = Math.log(best.w * 1.02);
+    let a = Math.log(Math.max(wa, best.w / 1.02)), b = Math.log(Math.min(wb, best.w * 1.02));
     for (let k = 0; k < 60; k++) { const m1 = a + (b - a) * 0.382, m2 = a + (b - a) * 0.618; if (magDb(sys, Math.exp(m1)) < magDb(sys, Math.exp(m2))) b = m2; else a = m1; }
     const w = Math.exp((a + b) / 2); return { w, L: magDb(sys, w) };
   }
-  // частота, на которой ЛАЧХ достигает уровня L (поиск от w0 вверх или вниз)
-  function findLevel(sys, L, w0, dir, wlim) {
-    const ws = dir > 0 ? NC.logspace(Math.log10(w0), Math.log10(wlim), 2000) : NC.logspace(Math.log10(w0), Math.log10(wlim), 2000);
-    let prev = ws[0], fprev = magDb(sys, prev) - L;
-    for (let k = 1; k < ws.length; k++) {
-      const w = ws[k], fw = magDb(sys, w) - L;
-      if ((fprev <= 0) !== (fw <= 0)) {
-        let a = prev, b = w;
-        for (let it = 0; it < 60; it++) { const mm = Math.sqrt(a * b); if (((magDb(sys, mm) - L) <= 0) === (fprev <= 0)) a = mm; else b = mm; }
-        return Math.sqrt(a * b);
-      }
-      prev = w; fprev = fw;
+  // Частоты из примеров 5.1 и 5.2 (с. 104, 112) приняты как настройка
+  // по умолчанию. N в ЛР3 относится только к регулятору скорости.
+  const W_RISE = 100, W_LIMIT = 1000;
+  function approxPID(Wx, P) {
+    const wref = 1, Lref = magDb(Wx, wref);
+    const KI = 10 ** (Lref / 20);  // (5.15) при ω = 1 с⁻¹
+    const mn = findMin(Wx, wref, W_RISE);
+    const K = 10 ** (mn.L / 20);
+    const auto = { K, T1: K / KI, T2: 1 / W_RISE, T3: 1 / W_LIMIT, wref, Lref, Lmin: mn.L, wmin: mn.w, KI };
+    if (P.lr5mode === 'manual' && P.pid) return { ...auto, ...P.pid, KI: P.pid.K / P.pid.T1, manual: true, auto };
+    return { ...auto, auto };
+  }
+  function approxID(Wx, T1zh, K, P) {
+    const L0 = 20 * Math.log10(K), wref = Math.min(0.01, 0.1 / T1zh);
+    const mn = findMin(Wx, wref, W_RISE);
+    // На рис. 5.9 уровень первого отсчёта у излома 35,1 при плато 36,6 дБ.
+    // Это ориентир для графического выбора, а не универсальная формула.
+    const drop = Math.max(0, Math.min(1.5, (L0 - mn.L) / 2));
+    let lo = Math.min(wref, 0.001 / T1zh), hi = mn.w;
+    for (let k = 0; k < 60; k++) {
+      const w = Math.sqrt(lo * hi);
+      if (magDb(Wx, w) > L0 - drop) lo = w; else hi = w;
     }
-    return NaN;
-  }
-  function approxPID(Wx, T1zh, T2zh, Ke, i, Kos, Kdp, TS, P) {
-    const KIexact = Ke * i * Kos / Kdp;            // точная НЧ-асимптота K/T1
-    const wref = Math.min(1, 0.6 / T1zh);
-    const Lref = magDb(Wx, wref);
-    const KI = Math.pow(10, Lref / 20) * wref;     // как в методичке: по ЛАЧХ на частоте ω = 1
-    const mn = findMin(Wx, wref, 1e4);
-    const Kp = Math.pow(10, mn.L / 20);
-    const w1 = KI / Kp;
-    const w2 = findLevel(Wx, mn.L + 3, mn.w, 1, 1e6);
-    const w3 = P.Nr * w2;
-    const auto = { K: Kp, T1: 1 / w1, T2: 1 / w2, T3: 1 / w3, wref, Lref, Lmin: mn.L, wmin: mn.w, KI, KIexact };
-    if (P.lr5mode === 'manual' && P.pid) return Object.assign({}, auto, P.pid, { manual: true, auto });
-    return Object.assign(auto, { auto: Object.assign({}, auto) });
-  }
-  function approxID(Wx, T2zh, T3zh, T1zh, KW, i, Kos, Kdp, TS, P) {
-    const K0 = KW * i * Kos / Kdp;                 // точное значение НЧ-асимптоты
-    const L0 = 20 * Math.log10(K0);
-    const mn = findMin(Wx, 0.5 / T1zh, 1e4);
-    const w1 = findLevel(Wx, L0 - 3, 1e-3 / T1zh, 1, mn.w);
-    const w2 = w1 * Math.pow(10, (L0 - mn.L) / 20);
-    const w3 = findLevel(Wx, mn.L + 3, mn.w, 1, 1e6);
-    const w4 = P.Nr * w3;
-    const auto = { K: K0, T1: 1 / w1, T2: 1 / w2, T3: 1 / w3, T4: 1 / w4, L0, Lmin: mn.L, wmin: mn.w };
-    if (P.lr5mode === 'manual' && P.idr) return Object.assign({}, auto, P.idr, { manual: true, auto });
-    return Object.assign(auto, { auto: Object.assign({}, auto) });
+    // При нестандартном T1ж спад может отсутствовать. Тогда убираем
+    // нулевой участок −20 дБ/дек взаимным сокращением первых двух звеньев.
+    const w1 = drop ? Math.sqrt(lo * hi) : Math.min(1 / T1zh, W_RISE);
+    const w2 = drop ? w1 * 10 ** ((L0 - mn.L) / 20) : w1;
+    const auto = { K, T1: 1 / w1, T2: 1 / w2, T3: 1 / W_RISE, T4: 1 / W_LIMIT, wref, L0, Lmin: mn.L, wmin: mn.w, drop };
+    if (P.lr5mode === 'manual' && P.idr) return { ...auto, ...P.idr, manual: true, auto };
+    return { ...auto, auto };
   }
 
   /* ---------- CoDeSys ---------- */
@@ -881,7 +921,24 @@
     const s3 = NC.simulate(posBlocks(R, kind, { az: () => 0, Mc: mcf }, digital), { Tend: Terr, record: ['ea'], points: 2500 });
     const info = NC.stepInfo(s1.t, s1.alpha, { yfinal: 1 });
     const errEnd = s2.ea[s2.ea.length - 1], mcEnd = s3.ea[s3.ea.length - 1];
-    return { s1, s2, s3, info, errEnd, mcEnd };
+    const result = { s1, s2, s3, info, errEnd, mcEnd };
+    if (digital) return result;
+
+    // Проверяем замкнутый контур с тем же приближённым РП, что и в posBlocks.
+    const pid = kind === 'pid', a = pid ? R.lr5.ap2 : R.lr5.ap1;
+    const Wrp = pid
+      ? NC.tf(NC.conv([a.K * a.T1, a.K], [a.T2, 1]), [a.T1 * a.T3, a.T1, 0])
+      : NC.tf(NC.conv([a.K * a.T2, a.K], [a.T3, 1]), NC.conv([a.T1, 1], [a.T4, 1]));
+    const open = NC.series(Wrp, R.lr5.Wn5), closed = NC.feedback(open);
+    const stable = NC.roots(closed.den).every(([re, im]) => Number.isFinite(re) && Number.isFinite(im) && re < 0);
+    if (!stable) return { ...result, stable, Mfact: NaN, errSteady: NaN };
+
+    const Mfact = NC.resonancePeak(w => NC.freq(closed, w), NC.dcgain(closed)).M;
+    // W = N/D, задание q/s^(ν+1). После сокращения s^ν в D теорема
+    // о конечном значении даёт Δαуст = q · [D/s^ν](0) / [N+D](0).
+    const nu = pid ? 2 : 1;
+    const errSteady = (pid ? E : Wm) * open.den[open.den.length - 1 - nu] / closed.den[closed.den.length - 1];
+    return { ...result, stable, Mfact, errSteady };
   }
 
   const api = { compute, defaults, fromVariant, fnum, fdec, fauto, n, m, mvec, mmat, simLR2, simSpeed, simPos, polyTex, tfTex, evalMotor, step };
