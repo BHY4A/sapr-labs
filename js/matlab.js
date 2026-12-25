@@ -118,6 +118,122 @@ end
   const plotStyle = `set(groot, 'defaultAxesXGrid', 'on', 'defaultAxesYGrid', 'on', 'defaultLineLineWidth', 1.2);
 `;
 
+  /* ---------- разметка графиков: локальные функции MATLAB, дописываются в конец скрипта ---------- */
+  const PLOT_HELPERS = {
+    ep_asym: String.raw`
+function ep_asym(Wx, K, T, nu)
+% точная ЛАЧХ регулятора и её асимптотическая аппроксимация с изломами
+wb = 1./T;
+w = unique([logspace(-2, 4, 800) wb]);
+L = 20*log10(abs(squeeze(freqresp(Wx, w))));  L = L(:).';
+mx = @(x) max(1, x);
+if nu == 2
+    A = @(v) 20*log10(K*mx(v*T(1)).*mx(v*T(2))./(v*T(1).*mx(v*T(3))));
+else
+    A = @(v) 20*log10(K*mx(v*T(2)).*mx(v*T(3))./(mx(v*T(1)).*mx(v*T(4))));
+end
+semilogx(w, L, 'LineWidth', 1.5); hold on; grid on;
+semilogx(w, A(w), '--', 'LineWidth', 1.5);
+semilogx(wb, A(wb), 'ko', 'MarkerFaceColor', 'k');
+for k = 1:numel(wb)
+    xline(wb(k), ':');
+    text(wb(k), A(wb(k)) + 4*(-1)^(k+1), sprintf(' \\omega_%d = %.3g', k, wb(k)));
+end
+% наклоны участков, дБ/дек
+e = [w(1) sort(wb) w(end)];
+for k = 1:numel(e)-1
+    a = e(k); b = e(k+1); c = sqrt(a*b);
+    text(c, A(c) - 3, sprintf('%+.0f', (A(b) - A(a))/log10(b/a)), 'HorizontalAlignment', 'center', 'VerticalAlignment', 'top', 'Color', [0.4 0.4 0.4]);
+end
+ylim([min(L) - 8, max(L(w < 3000)) + 6]);
+xlabel('\omega, с^{-1}'); ylabel('L(\omega), дБ');
+legend('точная W_{рп}', 'асимптоты', 'Location', 'northwest'); hold off;
+end
+`,
+    ep_step: String.raw`
+function ep_step(t, y, yu)
+% установившееся значение, зона 5 %, перерегулирование, время регулирования
+t = t(:); y = y(:); hold on;
+yline(yu, '-');  yline(1.05*yu, '--');  yline(0.95*yu, '--');
+[ym, km] = max(y);
+if ym > yu
+    plot(t(km), ym, 'ko', 'MarkerFaceColor', 'k');
+    text(t(km), ym, sprintf('  \\sigma = %.1f %%', (ym - yu)/yu*100), 'VerticalAlignment', 'bottom');
+end
+k = find(abs(y - yu) > 0.05*abs(yu), 1, 'last');
+if ~isempty(k) && k < numel(t)
+    xline(t(k), ':');
+    text(t(k), 0.5*yu, sprintf('  t_p = %.3g с', t(k)));
+end
+ylim([min(0, min(y)) 1.15*max(ym, 1.05*yu)]); hold off;
+end
+`,
+    ep_dist: String.raw`
+function ep_dist(t, y)
+% наибольший провал и время восстановления (до 5 % от провала)
+t = t(:); y = y(:); hold on;
+[~, km] = max(abs(y));
+plot(t(km), y(km), 'ko', 'MarkerFaceColor', 'k');
+text(t(km), y(km), sprintf('  \\Delta_{max} = %.3g при t = %.3g с', y(km), t(km)));
+k = find(abs(y) > 0.05*abs(y(km)), 1, 'last');
+if ~isempty(k) && k < numel(t)
+    xline(t(k), ':');
+    text(t(k), 0.5*y(km), sprintf('  t_в = %.3g с', t(k)));
+end
+hold off;
+end
+`,
+    ep_end: String.raw`
+function ep_end(t, e, lim)
+% значение в конце интервала и (если задана) допустимая ошибка, рад
+t = t(:); e = e(:); hold on;
+plot(t(end), e(end), 'ko', 'MarkerFaceColor', 'k');
+text(t(end), e(end), sprintf('%.3g рад  ', e(end)), 'HorizontalAlignment', 'right', 'VerticalAlignment', 'bottom');
+if nargin > 2
+    yline(lim, 'r--', sprintf('допуск %.3g рад', lim));
+    ylim([min(0, min(e)) 1.2*max(lim, max(e))]);
+end
+hold off;
+end
+`,
+    ep_load: String.raw`
+function ep_load(t, y, t1)
+% значения до наброса момента и в конце
+t = t(:); y = y(:); hold on;
+k = find(t < t1, 1, 'last');
+xline(t1, ':', 'наброс M_c');
+plot(t([k end]), y([k end]), 'ko', 'MarkerFaceColor', 'k');
+text(t(k), y(k), sprintf('%.4g  ', y(k)), 'HorizontalAlignment', 'right', 'VerticalAlignment', 'bottom');
+text(t(end), y(end), sprintf('%.4g  ', y(end)), 'HorizontalAlignment', 'right', 'VerticalAlignment', 'bottom');
+hold off;
+end
+`,
+    ep_nyq: String.raw`
+function ep_nyq(sys)
+% АФЧХ с единичной окружностью, точкой (-1; j0) и точками запасов
+[~, ~, wpi, wc] = margin(sys);
+w = logspace(0, 5, 3000);
+H = squeeze(freqresp(sys, w));
+a = linspace(0, 2*pi, 200);
+h1 = plot(real(H), imag(H), 'LineWidth', 1.5); hold on; grid on;
+h2 = plot(cos(a), sin(a), 'k:');
+h3 = plot(-1, 0, 'r+', 'MarkerSize', 10, 'LineWidth', 1.5);
+for wk = [wc wpi]
+    if isfinite(wk)
+        z = squeeze(freqresp(sys, wk));
+        plot(real(z), imag(z), 'ko', 'MarkerFaceColor', 'k');
+        text(real(z), imag(z), sprintf('  \\omega = %.4g', wk));
+    end
+end
+axis([-1.6 0.6 -5 1.5]); xlabel('Re W'); ylabel('Im W');
+legend([h1 h2 h3], 'W(j\omega), \omega > 0', '|W| = 1', '(-1; j0)', 'Location', 'southeast'); hold off;
+end
+`
+  };
+  function withHelpers(code) {
+    return code + Object.keys(PLOT_HELPERS).filter(k => code.includes(k + '(')).map(k => PLOT_HELPERS[k]).join('');
+  }
+
   /* ---------------- ЛР1 ---------------- */
   function lr1(R) {
     const P = R.P, o = R.lr1;
@@ -212,9 +328,9 @@ w = w_u + lsim(Wmc, mc, t);
 e = Uz - lsim(Wos, w, t);                        % сигнал рассогласования (блок Display)
 k1 = find(t >= 0.99, 1);
 fprintf('Моделирование: du_u = %.4g В, du = %.4g В, du_Mc = %.4g В\\n', e(k1), e(end), e(end) - e(k1));
-figure('Name', 'Рис. 2.1. Угловая скорость Ωдв(t)'); plot(t, w); xlabel('t, c'); ylabel('\\Omega_{дв}, рад/с');
+figure('Name', 'Рис. 2.1. Угловая скорость Ωдв(t)'); plot(t, w); xlabel('t, c'); ylabel('\\Omega_{дв}, рад/с'); ep_load(t, w, 1);
 title('Нескорректированный контур скорости (Mc приложен при t = 1 c)');
-figure('Name', 'Рис. 2.2. Сигнал рассогласования Δu(t)'); plot(t, e); xlabel('t, c'); ylabel('\\Deltau, В');
+figure('Name', 'Рис. 2.2. Сигнал рассогласования Δu(t)'); plot(t, e); xlabel('t, c'); ylabel('\\Deltau, В'); ep_load(t, e, 1);
 title('Сигнал рассогласования (блок Display)');
 S = stepinfo(w_u(t<1), t(t<1), 'SettlingTimeThreshold', 0.05);
 fprintf('Перерегулирование %.2f %%, время переходного процесса %.3f с\\n', S.Overshoot, S.SettlingTime);
@@ -305,9 +421,9 @@ fprintf('Ошибка по заданию   du_u  = %.4g В (Display до наб
 fprintf('Суммарная ошибка    du    = %.4g В (Display в конце)\\n', E(end));
 fprintf('Моментная ошибка    du_Mc = %.4g В\\n', E(end) - E(k1));
 fprintf('Ωуст = %.4g рад/с -> %.4g рад/с после наброса Mc\\n', W(k1), W(end));
-${plotStyle}figure('Name', 'Рис. 2.1. Угловая скорость Ωдв(t)'); plot(t, W); xlabel('t, c'); ylabel('\\Omega_{дв}, рад/с');
+${plotStyle}figure('Name', 'Рис. 2.1. Угловая скорость Ωдв(t)'); plot(t, W); xlabel('t, c'); ylabel('\\Omega_{дв}, рад/с'); ep_load(t, W, 1);
 title('Зависимость угловой скорости от времени (рис. 2.16/2.18)');
-figure('Name', 'Рис. 2.2. Сигнал рассогласования Δu(t)'); plot(t, E); xlabel('t, c'); ylabel('\\Deltau, В');
+figure('Name', 'Рис. 2.2. Сигнал рассогласования Δu(t)'); plot(t, E); xlabel('t, c'); ylabel('\\Deltau, В'); ep_load(t, E, 1);
 title('Сигнал рассогласования (блок Display)');
 ` + savePng;
   }
@@ -341,13 +457,13 @@ fprintf('Запас по амплитуде %.3g дБ (w = %.4g), запас п�
 
 %% Переходные характеристики (CST)
 Phi = feedback(sys1*sys2*sys3, sys4);           % Ω/Uкс
-figure('Name', 'Рис. 3.2. Ω(t) по сигналу задания'); step(Uz*Phi, 0.5); grid on;
+figure('Name', 'Рис. 3.2. Ω(t) по сигналу задания'); [y_, t_] = step(Uz*Phi, 0.5); plot(t_, y_); grid on; xlabel('t, c'); ylabel('\\Omega(t), рад/с'); ep_step(t_, y_, dcgain(Uz*Phi));
 S = stepinfo(Uz*Phi, 'SettlingTimeThreshold', 0.05);
 fprintf('sigma = %.2f %%, t_н (по 4.7TΣ) = %.4g c\\n', S.Overshoot, 4.7*TS);
 % по моменту сопротивления: Mc0 = -${m(R.P.Mc)} Н*м, Uкс = 0
 Wd  = tf(KMc*[Te 1], [0.1*Te 1]);
 Wmc = -Wd*feedback(tf(1, [Te*Tm Tm 1]), sys1*sys2*Kdv*sys4);   % Ω/Mc
-figure('Name', 'Рис. 3.3. Ω(t) по моменту сопротивления'); step(-Mc0*Wmc, 1); grid on;
+figure('Name', 'Рис. 3.3. Ω(t) по моменту сопротивления'); [y_, t_] = step(-Mc0*Wmc, 1); plot(t_, y_); grid on; xlabel('t, c'); ylabel('\\Omega(t), рад/с'); ep_dist(t_, y_);
 `;
     if (o.caseA && l3.rc && l3.rc.R1 > 0) {
       const rc = l3.rc;
@@ -376,11 +492,11 @@ t1 = w.time; W1 = w.signals.values;
 Wust = W1(end); [Wm, km] = max(W1);
 sigma = (Wm - Wust)/Wust*100;  tn = t1(find(W1 >= Wust, 1));
 fprintf('Ωmax = %.4g, Ωуст = %.4g рад/с, sigma = %.2f %%, t_н = %.4g c (4.7TΣ = %.4g c)\\n', Wm, Wust, sigma, tn, 4.7*${m(R.lr3.TS)});
-figure('Name', 'Рис. 3.2. Ω(t) по сигналу задания (модель)'); plot(t1, W1); xlabel('t, c'); ylabel('\\Omega(t), рад/с'); title('По сигналу задания');
+figure('Name', 'Рис. 3.2. Ω(t) по сигналу задания (модель)'); plot(t1, W1); xlabel('t, c'); ylabel('\\Omega(t), рад/с'); title('По сигналу задания'); ep_step(t1, W1, W1(end));
 % 2) по моменту сопротивления (Uкс = 0, Mc0 = -${m(R.P.Mc)})
 set_param([mdl '/Step'], 'After', '0');  set_param([mdl '/Step1'], 'After', num2str(-Mc0));
 out = sim(mdl, 'StopTime', '1');  w = out.get('w_lr3');
-figure('Name', 'Рис. 3.3. Ω(t) по моменту сопротивления (модель)'); plot(w.time, w.signals.values); xlabel('t, c'); ylabel('\\Omega(t), рад/с'); title('По моменту сопротивления');
+figure('Name', 'Рис. 3.3. Ω(t) по моменту сопротивления (модель)'); plot(w.time, w.signals.values); xlabel('t, c'); ylabel('\\Omega(t), рад/с'); title('По моменту сопротивления'); ep_dist(w.time, w.signals.values);
 set_param([mdl '/Step'], 'After', num2str(Uz));  set_param([mdl '/Step1'], 'After', '0');
 save_system(mdl);
 ` + savePng;
@@ -410,7 +526,7 @@ Wv  = d2c(Wz, 'tustin');             % υ-преобразование -> абс
 ${plotStyle}figure('Name', 'Рис. 4.2. ЛПЧХ разомкнутого цифрового контура скорости'); margin(Wv); grid on;
 [Gm, Pm, Wcg, Wcp] = margin(Wv);
 fprintf('Lз = %.3g дБ (ωπ = %.4g), θз = %.3g град (ωс = %.4g)\\n', 20*log10(Gm), Wcg, Pm, Wcp);
-figure('Name', 'Рис. 4.3. АФЧХ (псевдочастотная)'); nyquist(Wv); grid on;
+figure('Name', 'Рис. 4.3. АФЧХ (псевдочастотная)'); ep_nyq(Wv); title('АФЧХ (псевдочастотная)');
 
 %% Вариант методички (рис. 4.13): bilinear всей разомкнутой ПФ W_кс(s)
 % sys5 = tf(num_rc, den_rc)*tf(Ktp,[Ttp 1])*tf(Kdv,[Te*Tm Tm 1])*tf(Kos,[Tf 1]);
@@ -440,10 +556,10 @@ ${plotStyle}out = sim(mdl, 'StopTime', '0.5');  w = out.get('w_lr4');
 t1 = w.time; W1 = w.signals.values;
 Wust = W1(end); Wm = max(W1); sigma = (Wm - Wust)/Wust*100; tn = t1(find(W1 >= Wust, 1));
 fprintf('Ωmax = %.4g, Ωуст = %.4g рад/с, sigma = %.2f %%, t_н = %.4g c\\n', Wm, Wust, sigma, tn);
-figure('Name', 'Рис. 4.4. Ω(t) по сигналу задания (цифровой РС)'); plot(t1, W1); xlabel('t, c'); ylabel('\\Omega(t), рад/с'); title('По сигналу задания (цифровой РС)');
+figure('Name', 'Рис. 4.4. Ω(t) по сигналу задания (цифровой РС)'); plot(t1, W1); xlabel('t, c'); ylabel('\\Omega(t), рад/с'); title('По сигналу задания (цифровой РС)'); ep_step(t1, W1, W1(end));
 set_param([mdl '/Step'], 'After', '0');  set_param([mdl '/Step1'], 'After', num2str(-Mc0));
 out = sim(mdl, 'StopTime', '1');  w = out.get('w_lr4');
-figure('Name', 'Рис. 4.5. Ω(t) по моменту сопротивления (цифровой РС)'); plot(w.time, w.signals.values); xlabel('t, c'); ylabel('\\Omega(t), рад/с'); title('По моменту сопротивления');
+figure('Name', 'Рис. 4.5. Ω(t) по моменту сопротивления (цифровой РС)'); plot(w.time, w.signals.values); xlabel('t, c'); ylabel('\\Omega(t), рад/с'); title('По моменту сопротивления'); ep_dist(w.time, w.signals.values);
 set_param([mdl '/Step'], 'After', num2str(Uz));  set_param([mdl '/Step1'], 'After', '0');
 save_system(mdl);
 ` + savePng;
@@ -475,15 +591,15 @@ Wrp2 = Wzh2/sys8                    % точная ПФ регулятора
 % Аппроксимация ЛАЧХ асимптотами (параметры из веб-утилиты):
 Krp2 = ${m(a2.K)}; T1 = ${m(a2.T1)}; T2 = ${m(a2.T2)}; T3 = ${m(a2.T3)};
 Wrp2a = tf(Krp2*conv([T1 1], [T2 1]), conv([T1 0], [T3 1]))
-figure('Name', 'Рис. 5.2. ЛАЧХ регулятора положения, ν = 2'); bodemag(Wrp2, Wrp2a, {1e-2, 1e4}); grid on;
-legend('W_{рп}(s) точная', 'аппроксимация'); title('ЛАЧХ регулятора положения, ν = 2');
+figure('Name', 'Рис. 5.2. ЛАЧХ регулятора положения, ν = 2'); ep_asym(Wrp2, Krp2, [T1 T2 T3], 2);
+title('ЛАЧХ регулятора положения, ν = 2');
 L2 = Wrp2a*sys8;  Phi2 = feedback(L2, 1);
-figure('Name', 'Рис. 5.3. α(t), ν = 2'); step(Phi2, 4); grid on; title('Переходная характеристика по заданию, ν = 2');
+figure('Name', 'Рис. 5.3. α(t), ν = 2'); [y_, t_] = step(Phi2, 4); plot(t_, y_); grid on; xlabel('t, c'); ylabel('\\alpha(t), рад'); ep_step(t_, y_, 1); title('Переходная характеристика по заданию, ν = 2');
 S2 = stepinfo(Phi2, 'SettlingTimeThreshold', 0.05); fprintf('ν=2: sigma = %.1f %%, tп (5 %%) = %.3g c\\n', S2.Overshoot, S2.SettlingTime);
 t = (0:1e-3:4)';
 e2 = lsim(feedback(1, L2), Emax*t.^2/2, t);
 fprintf('ν=2: ошибка при Emax*t^2/2: %.4g рад = %.3g угл.мин (треб. <= %g)\\n', e2(end), e2(end)*${P.deg57 ? '57' : '180/pi'}*60, dAE);
-figure('Name', 'Рис. 5.4. Ошибка при εmax·t²/2'); plot(t, e2); xlabel('t, c'); ylabel('\\Delta\\alpha, рад'); title('Ошибка при квадратично возрастающем задании');
+figure('Name', 'Рис. 5.4. Ошибка при εmax·t²/2'); plot(t, e2); xlabel('t, c'); ylabel('\\Delta\\alpha, рад'); title('Ошибка при квадратично возрастающем задании'); ep_end(t, e2, dAE/60/${P.deg57 ? '57' : '(180/pi)'});
 [GmA, PmA] = margin(L2); fprintf('ν=2: Lз = %.3g дБ, θз = %.3g град\\n', 20*log10(GmA), PmA);
 
 %% ===== ν = 1: интегро-дифференцирующий регулятор =====
@@ -501,7 +617,7 @@ fill([wv fliplr(wv)], [Lb Lmin*ones(size(wv))], [1 0.88 0.88], 'EdgeColor', [0.7
 plot(wv, 20*log10(m2), 'Color', [0 0.447 0.741], 'LineWidth', 1.5);
 plot(wv, 20*log10(m1), '--', 'Color', [0.85 0.325 0.098], 'LineWidth', 1.5);
 plot(wk, Lk, 'ko', 'MarkerFaceColor', 'k'); text(wk, Lk, '  A_к', 'VerticalAlignment', 'bottom');
-yline(0, ':');
+yline(0, ':'); xline(wk, 'k:'); text(wk, Lmin + 8, sprintf('  \\\\omega_к = %.3g', wk)); text(0.02, Lmin + 20, 'запретная область', 'Color', [0.75 0.2 0.2]);
 set(gca, 'XScale', 'log'); grid on; ylim([Lmin, max(20*log10(m2(1)), 80) + 5]);
 xlabel('\\omega, с^{-1}'); ylabel('L(\\omega), дБ');
 legend('Запретная область', 'W_ж(s), \\nu = 2', 'W_ж(s), \\nu = 1', 'A_к', 'Location', 'southwest');
@@ -511,14 +627,14 @@ hold off;
 Wrp1 = Wzh1/sys8
 Krp1 = ${m(a1.K)}; T1i = ${m(a1.T1)}; T2i = ${m(a1.T2)}; T3i = ${m(a1.T3)}; T4i = ${m(a1.T4)};
 Wrp1a = tf(Krp1*conv([T2i 1], [T3i 1]), conv([T1i 1], [T4i 1]))
-figure('Name', 'Рис. 5.6. ЛАЧХ регулятора положения, ν = 1'); bodemag(Wrp1, Wrp1a, {1e-2, 1e4}); grid on;
-legend('W_{рп}(s) точная', 'аппроксимация'); title('ЛАЧХ регулятора положения, ν = 1');
+figure('Name', 'Рис. 5.6. ЛАЧХ регулятора положения, ν = 1'); ep_asym(Wrp1, Krp1, [T1i T2i T3i T4i], 1);
+title('ЛАЧХ регулятора положения, ν = 1');
 L1 = Wrp1a*sys8;  Phi1 = feedback(L1, 1);
-figure('Name', 'Рис. 5.7. α(t), ν = 1'); step(Phi1, 2); grid on; title('Переходная характеристика по заданию, ν = 1');
+figure('Name', 'Рис. 5.7. α(t), ν = 1'); [y_, t_] = step(Phi1, 2); plot(t_, y_); grid on; xlabel('t, c'); ylabel('\\alpha(t), рад'); ep_step(t_, y_, 1); title('Переходная характеристика по заданию, ν = 1');
 S1 = stepinfo(Phi1, 'SettlingTimeThreshold', 0.05); fprintf('ν=1: sigma = %.1f %%, tп (5 %%) = %.3g c\\n', S1.Overshoot, S1.SettlingTime);
 e1 = lsim(feedback(1, L1), Wmax*t, t);
 fprintf('ν=1: ошибка при Wmax*t: %.4g рад = %.3g угл.мин (треб. <= %g)\\n', e1(end), e1(end)*${P.deg57 ? '57' : '180/pi'}*60, dAW);
-figure('Name', 'Рис. 5.8. Ошибка при Ωmax·t'); plot(t, e1); xlabel('t, c'); ylabel('\\Delta\\alpha, рад'); title('Ошибка при линейно возрастающем задании');
+figure('Name', 'Рис. 5.8. Ошибка при Ωmax·t'); plot(t, e1); xlabel('t, c'); ylabel('\\Delta\\alpha, рад'); title('Ошибка при линейно возрастающем задании'); ep_end(t, e1, dAW/60/${P.deg57 ? '57' : '(180/pi)'});
 
 % Полные модели Simulink (рис. 5.5 и 5.10) — скрипты lr5_model_pid.m и lr5_model_id.m
 ` + savePng;
@@ -551,17 +667,17 @@ t = a.time; A = a.signals.values;
 [Am, km] = max(A); sigma = (Am - 1)*100;
 ts = t(find(abs(A - 1) > 0.05, 1, 'last'));
 fprintf('${tag}, ν=${nu}: sigma = %.1f %%, время регулирования (5%%) = %.3g c\\n', sigma, ts);
-figure('Name', 'Рис. ${lr}.${f0}. α(t), ν = ${nu}'); plot(t, A); xlabel('t, c'); ylabel('\\alpha(t), рад'); title('Переходная характеристика по задающему воздействию');
+figure('Name', 'Рис. ${lr}.${f0}. α(t), ν = ${nu}'); plot(t, A); xlabel('t, c'); ylabel('\\alpha(t), рад'); title('Переходная характеристика по задающему воздействию'); ep_step(t, A, 1);
 % 2) ${kind === 'pid' ? 'квадратично возрастающее задание εmax*t^2/2' : 'линейно возрастающее задание Ωmax*t'}
 set_param([mdl '/Step'], 'After', '0'); set_param([mdl '/${rIn}'], 'Slope', num2str(${inGain}, 10));
 out = sim(mdl, 'StopTime', '4'); e = out.get('e_pos');
 fprintf('${tag}, ν=${nu}: установившаяся ошибка = %.4g рад = %.3g угл. мин\\n', e.signals.values(end), e.signals.values(end)*${P.deg57 ? '57' : '180/pi'}*60);
-figure('Name', 'Рис. ${lr}.${f0 + 1}. Ошибка, ν = ${nu}'); plot(e.time, e.signals.values); xlabel('t, c'); ylabel('\\Delta\\alpha, рад'); title('Ошибка при ${kind === 'pid' ? 'квадратично' : 'линейно'} возрастающем задании');
+figure('Name', 'Рис. ${lr}.${f0 + 1}. Ошибка, ν = ${nu}'); plot(e.time, e.signals.values); xlabel('t, c'); ylabel('\\Delta\\alpha, рад'); title('Ошибка при ${kind === 'pid' ? 'квадратично' : 'линейно'} возрастающем задании'); ep_end(e.time, e.signals.values, ${kind === 'pid' ? 'dAE' : 'dAW'}/60/${P.deg57 ? '57' : '(180/pi)'});
 % 3) ${kind === 'pid' ? 'квадратично' : 'линейно'} возрастающий момент сопротивления
 set_param([mdl '/${rIn}'], 'Slope', '0'); set_param([mdl '/${rMc}'], 'Slope', num2str(${mcGain}, 10));
 out = sim(mdl, 'StopTime', '4'); e = out.get('e_pos');
 fprintf('${tag}, ν=${nu}: моментная составляющая ошибки = %.4g рад = %.3g угл. мин\\n', e.signals.values(end), e.signals.values(end)*${P.deg57 ? '57' : '180/pi'}*60);
-figure('Name', 'Рис. ${lr}.${f0 + 2}. Моментная составляющая ошибки, ν = ${nu}'); plot(e.time, e.signals.values); xlabel('t, c'); ylabel('\\Delta\\alpha^м, рад'); title('Моментная составляющая ошибки');
+figure('Name', 'Рис. ${lr}.${f0 + 2}. Моментная составляющая ошибки, ν = ${nu}'); plot(e.time, e.signals.values); xlabel('t, c'); ylabel('\\Delta\\alpha^м, рад'); title('Моментная составляющая ошибки'); ep_end(e.time, e.signals.values);
 set_param([mdl '/Step'], 'After', '1'); set_param([mdl '/${rMc}'], 'Slope', '0');
 save_system(mdl);
 ` + savePng;
@@ -728,6 +844,8 @@ ${P.deg57 ? ' * Угловые величины переводятся в рад
     return out.join('\n') + (/\n$/.test(src) ? '\n' : '');
   }
 
-  const api = { models, lr1, lr2, lr2model, lr3, lr3model, lr4, lr4model, lr5, lr5model, lr6, lr6model, readme, strip };
+  const gens = { lr2, lr2model, lr3, lr3model, lr4, lr4model, lr5, lr5model, lr6, lr6model };
+  Object.keys(gens).forEach(k => { const f = gens[k]; gens[k] = (...args) => withHelpers(f(...args)); });
+  const api = Object.assign({ models, lr1, readme, strip }, gens);
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.MATGEN = api;
 })(typeof window !== 'undefined' ? window : globalThis);
