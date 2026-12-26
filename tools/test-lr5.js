@@ -103,6 +103,12 @@ for (const { no } of D.variants) {
   assert.match(matlab, /ep_tune\(sys8, KI, 0, b02, Mk\)/);
   assert.match(matlab, /ep_tune\(sys8, Krp1, w1i, b01, Mk\)/);
   assert.match(matlab, /function \[b, r\] = ep_tune/);
+  // tfdata может дополнить числитель нулями слева. Если polyder их
+  // отбрасывает, A'B и AB' получаются разной длины.
+  const tune = G.strip(matlab).split('function [b, r] = ep_tune')[1].split('function a = ep_abs2')[0];
+  assert.ok(tune.includes("N = N(:).'; D = D(:).';"), msg);
+  assert.ok(tune.includes('p = conv(xA,B) - conv(A,xB);') && tune.includes('x = roots(p(1:end-1));'), msg);
+  assert.doesNotMatch(tune, /conv\(polyder\(/);
   assert.match(matlab, /T1zh = KW\/Ke;/);
   assert.ok(G.lr3(R).includes(`trcFactor = ${R.lr3.trcFactor};`), msg);
   assert.match(G.lr3(R), /Trc3 = Trc2\/\(N\*trcFactor\);/);

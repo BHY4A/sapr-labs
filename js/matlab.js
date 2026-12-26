@@ -191,6 +191,7 @@ bs = b0 * 2 .^ (gridUV(:,2)/12); rs = 100 * 2 .^ (gridUV(:,3)/12);
 ok = gridUV(:,1) == 0 | (bs > w1 & rs > 1.1*bs & rs < 1000);
 bs = bs(ok); rs = rs(ok);
 [N,D] = tfdata(Wn, 'v');
+N = N(:).'; D = D(:).';
 if w1 == 0, pole1 = [1 0]; else, pole1 = [1/w1 1]; end
 N = gain*N; D = conv(D, conv(pole1, [0.001 1]));
 % Общая часть разомкнутого контура. Два нуля зависят от b и r.
@@ -208,7 +209,11 @@ for first = 1:128:numel(bs)
         % Находим все экстремумы |Ф(jw)|^2 = A(x)/B(x) при x = w^2.
         % Включаем w = 0. Так учитываются и узкие пики между узлами.
         A = ep_abs2(num); B = ep_abs2(den);
-        x = roots(conv(polyder(A),B)-conv(A,polyder(B)));
+        % x*A' и x*B' сохраняют все позиции, включая ведущие нули.
+        % Длины свёрток равны. Общий множитель x убираем перед roots.
+        xA = A.*(numel(A)-1:-1:0); xB = B.*(numel(B)-1:-1:0);
+        p = conv(xA,B) - conv(A,xB);
+        x = roots(p(1:end-1));
         x = real(x(real(x)>0 & abs(imag(x)) < 1e-7*max(1,abs(real(x)))));
         z = 1j*sqrt([0; x(:)]);
         peak = max(abs(polyval(num,z)./polyval(den,z)))/abs(num(end)/den(end));

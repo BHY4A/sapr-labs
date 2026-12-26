@@ -388,6 +388,10 @@ details.adv > .in { padding: 0 14px 14px; border-top: 1px solid var(--line); }
 .ex-tbl tr.on td { color: var(--fg); font-weight: 600; background: var(--accent-soft); }
 .ex-tbl td span, .ex-tbl th span { font: 600 10px/1 var(--f-body); white-space: nowrap; display: inline-block; text-transform: uppercase; letter-spacing: .05em; background: var(--accent); color: var(--accent-ink); padding: 2px 5px; border-radius: 8px; margin-left: 4px; }
 .ex-wide .ex-b { overflow-x: auto; }
+.listing-preview + .listing-preview { border-top: 1px solid #d5dbe2; }
+.listing-preview summary { padding: 6px 0; cursor: pointer; font: 13px/1.5 var(--f-body); }
+.listing-preview summary b { display: inline-block; margin-left: 8px; }
+.listing-preview[open] pre { overflow-x: auto; white-space: pre; }
 
 .ex-f mark, .ex-p mark { background: color-mix(in srgb, var(--accent-2) 22%, transparent); color: inherit; border-radius: 3px; padding: 0 2px; }
 .ex-note { grid-column: 1 / -1; margin: 0; max-width: none; padding: 7px 10px; font-size: 12.5px; color: var(--muted); border-left: 3px solid var(--accent-2); background: var(--sheet-2); border-radius: 0 var(--r) var(--r) 0; }

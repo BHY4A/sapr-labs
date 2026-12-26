@@ -33,7 +33,7 @@
     org: 'МИНОБРНАУКИ РОССИИ\nФедеральное государственное бюджетное образовательное учреждение\nвысшего образования\n«Казанский национальный исследовательский технологический университет»\n(ФГБОУ ВО «КНИТУ»)',
     dept: '', discipline: 'Системы автоматизированного проектирования', kind: 'лабораторной работе', kindPlural: 'лабораторным работам',
     group: '741-15', student: '', teacher: 'Малев Н. А.', city: 'Казань', year: String(new Date().getFullYear()),
-    logo: true, explain: true, listings: false, readable: true, watermark: true, codePlain: true, codeNoCm: false, eqNum: false, line1: false
+    logo: true, explain: true, listings: 'off', readable: true, watermark: true, codePlain: true, codeNoCm: false, eqNum: false, line1: false
   };
   function loadT() { let t = null; try { t = JSON.parse(localStorage.getItem('ep-title') || 'null'); } catch (e) { t = null; } S.T = Object.assign({}, T_DEF, t || {}); if (S.T.discipline === 'Системы управления электроприводов' || S.T.discipline === 'Конструирование роботов и робототехнических систем') S.T.discipline = T_DEF.discipline; }
   function saveT() { try { localStorage.setItem('ep-title', JSON.stringify(S.T)); } catch (e) { /* ignore */ } autoSave(); }
@@ -288,8 +288,22 @@
       return { la: 'Только формулы', a: page(false), lb: 'С пояснениями', b: page(true), b_on: !!S.T.explain };
     },
     listings() {
-      const page = l => `<div class="ex-paper">${l ? '<p class="h">Программы MATLAB</p><p class="cap">Листинг 1.1 — LR1_raschet.m</p><pre>Jn = 161;  Mc0 = 210;\nWmax = 50*pi/180;\nPtr = 2*(Jn*Emax + Mc0/eta)*Wmax;</pre>' : ''}<p class="h">Вывод</p><p>Выбран двигатель, рассчитаны параметры ТП, датчиков скорости и положения…</p></div>`;
-      return { la: 'Без листингов', a: page(false), lb: 'С листингами', b: page(true), b_on: !!S.T.listings };
+      const current = MATLIST.mode(S.T.listings);
+      if (current === 'short') {
+        const preview = labsOn().map(tab => {
+          const [{ title, code }] = MATLIST.entries(tab, current, { S, mcode });
+          const n = code.split('\n').length;
+          const unit = n % 100 >= 11 && n % 100 <= 14 ? 'строк' :
+            n % 10 === 1 ? 'строка' : [2, 3, 4].includes(n % 10) ? 'строки' : 'строк';
+          return `<details class="listing-preview"><summary>ЛР ${tab.slice(2)} · ${esc(title)} <b>${n} ${unit}</b></summary><pre class="${S.T.codePlain ? 'serif' : 'mono'}">${esc(code)}</pre></details>`;
+        }).join('');
+        return { table: `<div class="ex-paper">${preview}</div>` };
+      }
+      return { items: [
+        { l: 'Без кода', on: current === 'off', body: TX('После расчётов сразу идёт вывод.') },
+        { l: 'Сокращённый', on: false, body: TX('Один листинг на работу с коэффициентами вашего варианта. Выберите этот режим для просмотра кода.') },
+        { l: 'Полный', on: current === 'full', body: TX('Все скрипты MATLAB, включая построение моделей Simulink и сохранение графиков.') }
+      ] };
     },
     codePlain() {
       const code = 'x1 := 2.8788*x12 − 2.7609*x22 + dU;\nUr := −0.8017*x12 + 13.175*dU;\nout := Ur;';
@@ -311,7 +325,15 @@
       return { la: 'Обычный перенос', a: off, lb: 'Блок целиком', b: on, b_on: !!S.T.readable };
     }
   };
-  function refreshPv(key) { const el = $(`.opt-ex[data-pv="${key}"]`); if (el && PV[key]) el.innerHTML = exHtml(key); }
+  function refreshPv(key) {
+    const el = $(`.opt-ex[data-pv="${key}"]`);
+    if (el && PV[key]) {
+      const open = $$('details', el).map(d => d.open);
+      el.innerHTML = exHtml(key);
+      $$('details', el).forEach((d, i) => { d.open = !!open[i]; });
+    }
+    if ((key === 'codeNoCm' || key === 'codePlain') && MATLIST.mode(S.T.listings) === 'short') refreshPv('listings');
+  }
   function seg(scope, key, cur, opts, kind) {
     return `<div class="seg" role="radiogroup" data-scope="${scope}" data-key="${key}" data-kind="${kind}">${opts.map(([v, l]) => `<button type="button" role="radio" aria-checked="${String(v) === String(cur)}" data-val="${v}">${l}</button>`).join('')}</div>`;
   }
@@ -467,7 +489,7 @@
           <h3>Содержание и оформление</h3>
           <div class="opts">
             ${optRow('Пояснения к формулам', 'Перед каждой формулой — что считается и зачем.', sw('explain'))}
-            ${optRow('Листинги программ MATLAB', 'Скрипты работы в конце раздела «Ход работы».', sw('listings'))}
+            ${optRow('Код MATLAB в отчёте', 'Сокращённый листинг содержит основные команды по образцу из методички. Файлы .m для запуска сохраняются полностью.', seg('T', 'listings', MATLIST.mode(S.T.listings), [['off', 'Без кода'], ['short', 'Сокращённый'], ['full', 'Полный']], 'str'))}
             ${optRow('Шрифт программного кода', 'Листинги MATLAB и CoDeSys.', seg('T', 'codePlain', !!S.T.codePlain, [[true, 'Times New Roman'], [false, 'Courier New']], 'bool'))}
             ${optRow('Комментарии в коде MATLAB', 'Скрипты .m на сайте, в архивах и в листингах отчёта. «Без комментариев» убирает строки «%&nbsp;…», блоки %{&nbsp;…&nbsp;%} и пояснения после кода; текст в кавычках (форматы fprintf, подписи графиков) и сам код не меняются. Программы CoDeSys не затрагиваются.', seg('T', 'codeNoCm', !!S.T.codeNoCm, [[false, 'С комментариями'], [true, 'Без комментариев']], 'bool'))}
             ${optRow('Подложка на рисунках', '«Замените рисунком из MATLAB» — что и откуда вставить.', sw('watermark'))}
@@ -1541,6 +1563,9 @@
         }
         else h += renderItems([it], tab);
       }
+      const programs = MATLIST.entries(tab, S.T.listings, { S, mcode, labFiles });
+      if (programs.length) h += '<h2>Программы MATLAB</h2>';
+      for (const program of programs) h += `<h3>${esc(program.title)}</h3><pre>${esc(program.code)}</pre>`;
       parts.push(h + '</section>');
     }
     return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Вариант ${S.P.variant} — ЛР 1–6</title>

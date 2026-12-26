@@ -367,10 +367,11 @@
       }
       const cnt = { fig: 0, tab: 0, lst: 0, eq: 0 };
       addItems(doc, R['L' + no].items, no, ctx, opt, cnt);
-      if (opt.listings) {
+      const programs = root.MATLIST.entries(tab, opt.listings, ctx);
+      if (programs.length) {
         doc.p('Программы MATLAB', { style: 'Heading2' });
-        for (const f of ctx.labFiles(tab).filter(x => x.lang === 'matlab')) {
-          codeOut(doc, 'Листинг ' + no + '.' + (++cnt.lst) + ' — ' + f.path.split('/')[1], f.gen());
+        for (const program of programs) {
+          codeOut(doc, 'Листинг ' + no + '.' + (++cnt.lst) + ' — ' + program.title, program.code);
           doc.p('', {});
         }
       }
