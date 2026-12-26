@@ -71,14 +71,14 @@ svg.ssdm.sl .bt.gv { font-size: 10.5px; }
 .diagram svg.ssdm.sl { width: 100%; height: auto; }
 /* подсказка блока: имя, библиотека, поля окна параметров */
 .tipbox.sl-tip { max-width: min(460px, calc(100vw - 16px)); }
-.tipbox.sl-tip .tl { display: block; font-size: 10.5px; color: var(--muted); margin-bottom: 4px; }
-.tipbox.sl-tip table { border-collapse: collapse; margin-top: 6px; width: 100%; font-size: 12px; }
-.tipbox.sl-tip th { text-align: left; font-weight: 600; font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 0 8px 2px 0; border-bottom: 1px solid var(--line); }
-.tipbox.sl-tip td { vertical-align: top; padding: 3px 8px 3px 0; border-bottom: 1px solid var(--line); }
-.tipbox.sl-tip td:nth-child(2) { font-family: var(--f-mono); color: var(--fg); white-space: nowrap; }
-.tipbox.sl-tip td:nth-child(2) span { white-space: normal; word-break: break-all; }
-.tipbox.sl-tip td:nth-child(3) { color: var(--muted); }
-.tipbox.sl-tip tr:last-child td { border-bottom: 0; }
+.sl-tip .tl { display: block; font-size: 10.5px; color: var(--muted); margin-bottom: 4px; }
+.sl-tip table { border-collapse: collapse; margin-top: 6px; width: 100%; font-size: 12px; }
+.sl-tip th { text-align: left; font-weight: 600; font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 0 8px 2px 0; border-bottom: 1px solid var(--line); }
+.sl-tip td { vertical-align: top; padding: 3px 8px 3px 0; border-bottom: 1px solid var(--line); }
+.sl-tip td:nth-child(2) { font-family: var(--f-mono); color: var(--fg); white-space: nowrap; }
+.sl-tip td:nth-child(2) span { white-space: normal; word-break: break-all; }
+.sl-tip td:nth-child(3) { color: var(--muted); }
+.sl-tip tr:last-child td { border-bottom: 0; }
 /* работы, не выполняемые для данного двигателя (настройка «Состав работ») */
 .rail a[hidden] { display: none; }
 .ex-lab { display: inline-block; padding: 1px 7px; border: 1px solid var(--line-strong); border-radius: 999px; font-size: 12.5px; }

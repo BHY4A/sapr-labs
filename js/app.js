@@ -341,15 +341,20 @@
     return `<label class="sw"><input type="checkbox" data-tkey="${key}" ${S.T[key] ? 'checked' : ''}><span class="track" aria-hidden="true"></span><span class="sr">вкл.</span></label>`;
   }
   /* ---------- подсказка над блоками ССДМ ---------- */
+  function blockParameters(data) {
+    let t; try { t = JSON.parse(data); } catch (e) { const [n, d] = data.split('|'); t = { n, d }; }
+    const rows = (t.p || []).map(r => `<tr><td>${esc(r[0])}</td><td>${r[1].length > 28 ? `<span>${esc(r[1])}</span>` : esc(r[1])}</td><td>${esc(r[2] || '')}</td></tr>`).join('');
+    return `<small>Блок Simulink</small><b>${esc(t.n)}</b>${t.lib ? `<span class="tl">Library Browser: Simulink / ${esc(t.lib.replace(/\//g, ' / '))}</span>` : ''}${t.d ? `<span>${esc(t.d)}</span>` : ''}` +
+      (rows ? `<table><tr><th>Поле</th><th>Ввести</th><th>Откуда</th></tr>${rows}</table>` : (t.lib ? '<span class="tl">Параметры по умолчанию — менять ничего не нужно</span>' : ''));
+  }
   (function () {
     let tip = null;
     const show = (g, x, y) => {
+      const guide = g.closest('.scheme-guide');
+      if (guide && (guide.dataset.mode !== 'simulink' || guide.closest('dialog'))) { hide(); return; }
       if (!tip) { tip = document.createElement('div'); tip.className = 'tipbox'; tip.setAttribute('role', 'tooltip'); document.body.appendChild(tip); }
-      let t; try { t = JSON.parse(g.dataset.tip); } catch (e) { const [n, d] = g.dataset.tip.split('|'); t = { n, d }; }
       tip.className = 'tipbox sl-tip';
-      const rows = (t.p || []).map(r => `<tr><td>${esc(r[0])}</td><td>${r[1].length > 28 ? `<span>${esc(r[1])}</span>` : esc(r[1])}</td><td>${esc(r[2] || '')}</td></tr>`).join('');
-      tip.innerHTML = `<small>Блок Simulink</small><b>${esc(t.n)}</b>${t.lib ? `<span class="tl">Library Browser: Simulink / ${esc(t.lib.replace(/\//g, ' / '))}</span>` : ''}${t.d ? `<span>${esc(t.d)}</span>` : ''}` +
-        (rows ? `<table><tr><th>Поле</th><th>Ввести</th><th>Откуда</th></tr>${rows}</table>` : (t.lib ? '<span class="tl">Параметры по умолчанию — менять ничего не нужно</span>' : ''));
+      tip.innerHTML = blockParameters(g.dataset.tip);
       tip.style.display = 'block';
       const w = tip.offsetWidth, h = tip.offsetHeight;
       tip.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, x - w / 2)) + 'px';
@@ -586,7 +591,7 @@
         case 'table': h += `<div class="tbl"><table>${it.caption ? `<caption>${esc(it.caption)}</caption>` : ''}<thead><tr>${it.head.map(c => `<th>${cell(c)}</th>`).join('')}</tr></thead><tbody>${it.rows.map(r => `<tr>${r.map(c => `<td>${cell(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`; break;
         case 'code': h += codeBlock(it.t, it.title, it.lang); break;
         case 'plot': fig++; h += `<figure class="fig"><div class="plot" id="p-${it.id}"><div class="plot-wait"><span><span class="spinner"></span>Моделирование…</span></div></div><figcaption><span><b>Рис. ${tab.slice(2)}.${fig}.</b> ${esc(it.title)}</span></figcaption></figure>` + (it.id === 'lr5_bode_pid' ? approxForm('pid') : it.id === 'lr5_bode_id' ? approxForm('id') : ''); break;
-        case 'diagram': h += `<div class="diagram" id="d-${it.id}"><p class="dcap">${esc(it.title)}<span class="dhint-r">наведите на блок — что ввести в его параметрах</span></p>${diagramSvg(it.id)}</div>`; break;
+        case 'diagram': h += `<div class="diagram" id="d-${it.id}" data-scheme="${it.id}"><p class="dcap">${esc(it.title)}</p></div>`; break;
         case 'simres': h += `<div class="tbl" id="s-${it.id}"><table><caption>${esc(it.title)}</caption><tbody><tr><td><span class="spinner"></span>Идёт моделирование…</td></tr></tbody></table></div>`; break;
       }
     }
@@ -719,18 +724,22 @@
     $$('[data-mml]', root).forEach(b => b.onclick = () => copyText(mathml(CALC[b.dataset.mml]), 'Формула скопирована — вставьте в Word (Ctrl+V)'));
     $$('[data-tex]', root).forEach(b => b.onclick = () => copyText(texify(CALC[b.dataset.tex]), 'LaTeX скопирован'));
   }
-  function diagramSvg(id) {
+  function schemeFor(id) {
     const R = S.R;
     try {
-      if (id === 'd_lr2') return DG.lr2(R).svg();
-      if (id === 'd_lr3') return DG.speedChain(R, false).svg();
-      if (id === 'd_lr4') return DG.speedChain(R, true).svg();
-      if (id === 'd_lr5_pid') return DG.pos(R, 'pid', false).svg();
-      if (id === 'd_lr5_id') return DG.pos(R, 'id', false).svg();
-      if (id === 'd_lr6_pid') return DG.pos(R, 'pid', true).svg();
-      if (id === 'd_lr6_id') return DG.pos(R, 'id', true).svg();
+      if (id === 'd_lr2') return DG.lr2(R);
+      if (id === 'd_lr3') return DG.speedChain(R, false);
+      if (id === 'd_lr4') return DG.speedChain(R, true);
+      if (id === 'd_lr5_pid') return DG.pos(R, 'pid', false);
+      if (id === 'd_lr5_id') return DG.pos(R, 'id', false);
+      if (id === 'd_lr6_pid') return DG.pos(R, 'pid', true);
+      if (id === 'd_lr6_id') return DG.pos(R, 'id', true);
     } catch (e) { console.error(e); }
     return '';
+  }
+  function diagramSvg(id) {
+    const model = schemeFor(id);
+    return model ? model.svg() : '';
   }
   function approxForm(kind) {
     const a = kind === 'pid' ? S.R.lr5.ap2 : S.R.lr5.ap1;
@@ -809,6 +818,16 @@
     bindCalc(main);
     bindChk(main);
     bindApprox();
+    $$('[data-scheme]', main).forEach(el => {
+      const model = schemeFor(el.dataset.scheme);
+      if (!model) return;
+      try { SCHEME_GUIDE.attach(el, model, S.R, blockParameters); }
+      catch (e) {
+        console.error(e);
+        el.querySelector('.scheme-guide')?.remove();
+        el.insertAdjacentHTML('beforeend', model.svg());
+      }
+    });
     drawStatic(tab);
     runSims(tab);
   }
