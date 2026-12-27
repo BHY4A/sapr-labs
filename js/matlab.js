@@ -393,6 +393,7 @@ end
   /* ---------------- ЛР1 ---------------- */
   function lr1(R) {
     const P = R.P, o = R.lr1;
+    const rp = expr => P.roundManual ? 'ep_round(' + expr + ')' : expr;
     return header('ЛР №1. Выбор и расчёт элементов электропривода', R, true) + `
 Jn = ${m(P.Jn)}; Mc0 = ${m(P.Mc)}; eta = ${m(P.eta)};
 Wmax = ${m(P.W)}${P.deg57 ? '/57' : '*pi/180'};  Emax = ${m(P.E)}${P.deg57 ? '/57' : '*pi/180'};
@@ -413,14 +414,14 @@ Wnom = pi*nnom/30;  Mnom = Pnom/Wnom;
 fprintf('Wnom = %.4g рад/с, Mnom = %.4g Н*м\\n', Wnom, Mnom);
 %% 5. Проверка по скорости
 i = ${m(o.i)};   % принятое передаточное число${o.me.speedOk ? ' (i = i0)' : ' (i1 = Wnom/Wmax — требование по скорости при i0 не выполняется)'}
-fprintf('i0*Wmax = %.4g рад/с, Wnom = %.4g рад/с\\n', round(i0)*Wmax, Wnom);
+fprintf('i0*Wmax = %.4g рад/с, Wnom = %.4g рад/с\\n', ${P.roundGear ? 'round(i0)' : 'i0'}*Wmax, Wnom);
 %% 6–7. Требуемый момент и проверки
 Mvr = (Jdv + Jn/i^2)*i*Emax + Mc0/(i*eta);
 fprintf('Mvr = %.4g Н*м, Mvr/Mnom = %.3g (<=2), Mc0/(i*eta) = %.4g Н*м (<= Mnom)\\n', Mvr, Mvr/Mnom, Mc0/(i*eta));
 %% 8–11. Ток, противо-ЭДС, постоянные времени
 Inom = Pnom/(Unom*etan);  R = Ra + Rdp;
-c  = (Unom - Inom*R)/Wnom;
-Tm = (Jdv + Jn/i^2)*R/c^2;
+c  = ${rp('(Unom - Inom*R)/Wnom')};
+Tm = ${rp('(Jdv + Jn/i^2)*R/c^2')};
 fprintf('Inom = %.4g А, R = %.4g Ом, c = %.4g В*с/рад, Tm = %.4g с\\n', Inom, R, c, Tm);
 
 %% Тиристорный преобразователь
@@ -431,13 +432,13 @@ Udnm = Unom*2*cos(gam)/(k^2*p^2-1)*sqrt(1 + k^2*p^2*tan(gam)^2);
 Ld2 = 100*Udnm/(sqrt(2)*k*p*2*pi*f*${m(P.p1)}*Inom);
 fprintf('Ld1 = %.4g Гн, Ld2 = %.4g Гн, Lя = %.4g Гн\\n', Ld1, Ld2, La);
 Lch = ${m(o.Lch)};   % индуктивность выбранного дросселя${o.choke ? ' (' + o.choke.name + (o.nCh > 1 ? ' x' + o.nCh : '') + ')' : ' (не требуется)'}
-Te = (La + Lch)/R;
+Te = ${rp('(La + Lch)/R')};
 fprintf('Te = %.4g с;  Tm >= 4Te ? %d\\n', Te, Tm >= 4*Te);
 Imax = ${m(P.KI)}*${m(P.Kv)}*Inom;
 fprintf('Imax = %.4g А -> тиристор ${o.thy.name} (%g А, %g В)\\n', Imax, ${o.thy.I}, ${o.thy.U});
-tau = 1/(2*pi*f);  Tt = 1/(2*pi*f*m);  Ttp = tau + Tt;  Ktp = Unom/${m(P.dUw)};
+tau = ${rp('1/(2*pi*f)')};  Tt = ${rp('1/(2*pi*f*m)')};  Ttp = ${rp('tau + Tt')};  Ktp = Unom/${m(P.dUw)};
 fprintf('tau = %.4g с, Tt = %.4g с, Ttp = %.4g с, Ktp = %.4g\\n', tau, Tt, Ttp, Ktp);
-Wtp = tf(Ktp, [${m(o.Ttp)} 1])
+Wtp = tf(Ktp, [Ttp 1])
 
 %% Тахогенератор ${o.tg.name}
 Cu = ${m(o.tg.Cu)}*1e-3*60/(2*pi);  Wtg = pi*${m(o.tg.n)}/30;  Km = Wtg/Wnom;
@@ -457,8 +458,17 @@ fprintf('Tf по расчёту = %.10g с, принято Tf = %.10g с\\n', Tf
 Wos = tf(Kos, [Tf 1])
 
 %% Вращающийся трансформатор ${o.vt.name}
-amax = ${m(P.alphaMax)}${P.deg57 ? '/57' : '*pi/180'};  Kvt = ${m(P.Ua)}/amax;
+amax = ${m(P.alphaMax)}${P.deg57 ? '/57' : '*pi/180'};  Kvt = ${rp(m(P.Ua) + '/amax')};
 fprintf('Kvt = %.4g В/рад\\n', Kvt);
+${P.roundManual ? `
+% Округление промежуточных параметров, как в выбранной методике.
+function y = ep_round(x)
+    y = round(x*1000)/1000;
+    if y == 0
+        y = round(x, 3, 'significant');
+    end
+end
+` : ''}
 `;
   }
 
@@ -1023,8 +1033,16 @@ D_rp = ${mmat(ss.D)};
   /* ---------------- README ---------------- */
   function readme(R) {
     const P = R.P, labs = R.labs || ['lr1', 'lr2', 'lr3', 'lr4', 'lr5', 'lr6'];
-    return readmeText(R, P).split('\n').filter(l => { const k = l.match(/^  LR(\d)\//); return !k || labs.includes('lr' + k[1]); }).join('\n')
-      .replace('РАБОТЫ 1–6', 'РАБОТЫ ' + labs.map(x => x.slice(2)).join(', ')).replace('Otchet_LR1-6', 'Otchet_LR' + labs.map(x => x.slice(2)).join('-'));
+    const numbers = labs.map(x => x.slice(2)), single = labs.length === 1;
+    return readmeText(R, P).split('\n').filter(line => {
+      if (single && line.startsWith('  Report/')) return false;
+      const match = line.match(/^  LR(\d)\//);
+      return !match || labs.includes('lr' + match[1]);
+    }).join('\n')
+      .replace('ЛАБОРАТОРНЫЕ РАБОТЫ 1–6', (single ? 'ЛАБОРАТОРНАЯ РАБОТА ' : 'ЛАБОРАТОРНЫЕ РАБОТЫ ') + numbers.join(', '))
+      .replace('например  lr3_raschet', 'например ' + labs[0] + '_raschet')
+      .replace('Otchet_LR1-6_varN', 'Otchet_LR' + numbers.join('-') + '_var' + P.variant)
+      .replace('  LRn/Otchet_LRn_varN.docx   отчёт Word по каждой работе (ГОСТ 7.32/2.105)', labs.map(t => '  ' + t.toUpperCase() + '/Otchet_' + t.toUpperCase() + '_var' + P.variant + '.docx   отчёт Word').join('\n'));
   }
   function readmeText(R, P) {
     return `ЭЛЕКТРОПРИВОД: ЛАБОРАТОРНЫЕ РАБОТЫ 1–6. ВАРИАНТ ${P.variant}

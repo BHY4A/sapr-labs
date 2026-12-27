@@ -217,8 +217,16 @@
       });
       L1.table(['Двигатель', 'i<sub>о</sub>', 'Ω<sub>ном</sub> > i<sub>о</sub>·Ω<sub>max</sub>', 'M<sub>вр</sub>/M<sub>ном</sub> ≤ 2', 'M<sub>c0</sub>/(iη) ≤ M<sub>ном</sub>', 'Итог'], rows, 'Проверка ближайших по мощности двигателей табл. П.1 (P ≥ Pтр)').webOnly();
     }
-    L1.p(`Выбираем по табл. П.1 двигатель с P<sub>ном</sub> ≥ P<sub>тр</sub> = ${fnum(Ptr / 1000)} кВт, удовлетворяющий проверкам по скорости и моменту: <b>${mo.type}</b> (${fnum(mo.P)} кВт, ${mo.U} В, ${mo.n} об/мин)` + (P.motor === 'auto' ? ' — выбран автоматически (наименьшая мощность, проходящая все проверки).' : ' — выбран вручную.'));
-    L1.rep(`Выбираем по табл. П.1 двигатель с P<sub>ном</sub> ≥ P<sub>тр</sub> = ${fnum(Ptr / 1000)} кВт, удовлетворяющий проверкам по скорости и моменту, — <b>${mo.type}</b> (${fnum(mo.P)} кВт, ${mo.U} В, ${mo.n} об/мин).`);
+    const motorOk = mo.P * 1000 >= Ptr && me.ok;
+    const motorName = `<b>${mo.type}</b> (${fnum(mo.P)} кВт, ${mo.U} В, ${mo.n} об/мин)`;
+    if (motorOk) {
+      const selection = `По табл. П.1 выбираем двигатель ${motorName}. Его мощность не ниже требуемой (${fnum(Ptr / 1000)} кВт).`;
+      L1.p(selection + (P.motor === 'auto' ? ' Это двигатель наименьшей мощности, прошедший проверки.' : ' Двигатель выбран вручную.'));
+      L1.rep(selection);
+    } else {
+      const issue = P.motor === 'auto' ? 'В таблице П.1 нет подходящего двигателя.' : 'Выбранный вручную двигатель не проходит все проверки.';
+      L1.p(`${issue} Для проверки используем ${motorName}. Требуемая мощность равна ${fnum(Ptr / 1000)} кВт.`);
+    }
     L1.table(['Тип', 'P<sub>ном</sub>, кВт', 'U<sub>ном</sub>, В', 'n<sub>ном</sub>, мин⁻¹', 'η<sub>ном</sub>, %', 'R<sub>я</sub>, Ом', 'R<sub>д.п.</sub>, Ом', 'L<sub>я</sub>, мГн', 'J<sub>дв</sub>·10⁻⁴, кг·м²'],
       [[mo.type, fnum(mo.P), mo.U, mo.n, fnum(mo.eta), fnum(mo.Ra), fnum(mo.Rdp), fnum(mo.La), mo.J]], 'Технические характеристики выбранного двигателя');
     if (mo.P * 1000 < Ptr) L1.note('Мощность выбранного двигателя меньше требуемой!', 'bad');
@@ -237,8 +245,8 @@
     const i = me.i;
     L1.eq('M_{вр}', '\\left(J_{дв}+\\dfrac{J_н}{i^2}\\right)i\\varepsilon_{max}+\\dfrac{M_{c0}}{i\\eta}',
       `\\left(${n(me.Jd)}+\\dfrac{${n(P.Jn)}}{${n(i)}^2}\\right)\\cdot ${n(i)}\\cdot ${n(Em)}+\\dfrac{${n(P.Mc)}}{${n(i)}\\cdot ${n(P.eta)}}`, me.Mvr, 'Н·м');
-    L1.check(`\\dfrac{M_{вр}}{M_{ном}}=\\dfrac{${n(me.Mvr)}}{${n(me.Mn)}}=${n(me.Mvr / me.Mn)} \\le 2`, me.ok1, me.ok1 ? 'Выполняется' : 'Не выполняется — нужен более мощный двигатель');
-    L1.check(`\\dfrac{M_{c0}}{i\\eta}=${n(me.Mci)}\\ \\text{Н·м} \\le M_{ном}=${n(me.Mn)}\\ \\text{Н·м}`, me.ok2, me.ok2 ? 'Выполняется' : 'Не выполняется — нужен более мощный двигатель');
+    L1.check(`\\dfrac{M_{вр}}{M_{ном}}=\\dfrac{${n(me.Mvr)}}{${n(me.Mn)}}=${n(me.Mvr / me.Mn)} ${me.ok1 ? '\\le' : '>'} 2`, me.ok1, me.ok1 ? 'Выполняется' : 'Не выполняется — нужен более мощный двигатель');
+    L1.check(`\\dfrac{M_{c0}}{i\\eta}=${n(me.Mci)}\\ \\text{Н·м} ${me.ok2 ? '\\le' : '>'} M_{ном}=${n(me.Mn)}\\ \\text{Н·м}`, me.ok2, me.ok2 ? 'Выполняется' : 'Не выполняется — нужен более мощный двигатель');
     const Inom = mo.P * 1000 / (mo.U * mo.eta / 100);
     L1.eq('I_{ном}', '\\dfrac{P_{ном}}{U_{ном}\\eta_{ном}}', `\\dfrac{${n(mo.P * 1000)}}{${n(mo.U)}\\cdot ${n(mo.eta / 100)}}`, Inom, 'А');
     const Rr = mo.Ra + mo.Rdp;
@@ -299,7 +307,8 @@
     const Uobr = Math.SQRT2 * U2l;
     L1.eq('U_{м.обр}', '\\sqrt2\\,U_{2л}', `\\sqrt2\\cdot ${n(U2l)}`, Uobr, 'В');
     const thy = D.thyristors.filter(t => t.I >= Imax && t.U >= Uobr).sort((a, b) => a.I - b.I || a.U - b.U)[0] || D.thyristors[D.thyristors.length - 1];
-    L1.p(`По табл. П.3 выбираем тиристор <b>${thy.name}</b> (I<sub>п</sub> = ${fnum(thy.I)} А ≥ I<sub>max</sub>; U<sub>п</sub> = ${fnum(thy.U)} В ≥ U<sub>м.обр</sub>).`);
+    const thyOk = thy.I >= Imax && thy.U >= Uobr;
+    L1.p(`${thyOk ? 'По табл. П.3 выбираем тиристор' : 'В таблице П.3 нет подходящего тиристора. Проверяем'} <b>${thy.name}</b> (I<sub>п</sub> = ${fnum(thy.I)} А ${thy.I >= Imax ? '≥' : '<'} I<sub>max</sub>, U<sub>п</sub> = ${fnum(thy.U)} В ${thy.U >= Uobr ? '≥' : '<'} U<sub>м.обр</sub>).`);
     L1.table(['Наименование', 'Uмакс в закрытом состоянии, В', 'Средний ток в открытом состоянии, А', 'Корпус'], [[thy.name, thy.U, thy.I, thy.pkg]]);
     const tau = rp(1 / (2 * PI * P.f)), Tt = rp(1 / (2 * PI * P.f * P.mph));
     L1.eq('\\tau', '\\dfrac{1}{2\\pi f}', `\\dfrac{1}{2\\pi\\cdot ${n(P.f)}}`, 1 / (2 * PI * P.f), 'с');
@@ -339,7 +348,8 @@
       Tf_raw = P.Rd1 * Rd2n / (P.Rd1 + Rd2n) * Cf;
       L1.eq('T_ф', '\\dfrac{R_{д1}R_{д2}}{R_{д1}+R_{д2}}C_ф', `\\dfrac{${n(P.Rd1)}\\cdot ${n(Rd2n)}}{${n(P.Rd1)}+${n(Rd2n)}}\\cdot ${n(Cf)}`, Tf_raw, 'с');
     } else {
-      L1.note('K<sub>д</sub> ≥ 1 — делитель не реализуем: выберите тахогенератор с большей крутизной. Принято T<sub>ф</sub> = ' + P.Tf0 + ' с.', 'bad');
+      L1.note('K<sub>д</sub> ≥ 1 — делитель не реализуем: выберите тахогенератор с большей крутизной. Принято T<sub>ф</sub> = ' + P.Tf0 + ' с.', 'bad')
+        .rep('При K<sub>д</sub> ≥ 1 такой делитель реализовать нельзя. Для расчёта принято T<sub>ф</sub> = ' + fnum(P.Tf0) + ' с.');
       warn.push('Kд ≥ 1 для выбранного тахогенератора');
     }
     const Tf = rp(Tf_raw);

@@ -3,7 +3,17 @@
   'use strict';
   const NC = root.NC;
   function tok(name, fb) {
-    try { const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim(); return v || fb; } catch (e) { return fb; }
+    try {
+      const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+      if (!v.startsWith('light-dark(')) return v || fb;
+      // Plotly ожидает конкретный цвет. Выбор из светлой и тёмной пары делает браузер.
+      const probe = document.createElement('span');
+      probe.hidden = true;
+      probe.style.color = v;
+      document.body.appendChild(probe);
+      try { return getComputedStyle(probe).color; }
+      finally { probe.remove(); }
+    } catch (e) { return fb; }
   }
   function theme(forExport) {
     if (forExport) return { bg: '#ffffff', paper: '#ffffff', fg: '#1b232c', grid: '#d5dbe2', axis: '#3a4653', c: ['#0072BD', '#D95319', '#EDB120', '#7E2F8E', '#77AC30'], muted: '#5b6876', zone: 'rgba(192,57,43,0.10)', zoneLine: '#c0392b' };

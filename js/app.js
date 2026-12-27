@@ -56,8 +56,11 @@
     const h = (location.hash || '').match(/^#v(\d+)(?:-(lr\d|data))?(?:&s=([\w-]+))?$/);
     if (h && h[3]) {   // ссылка «поделиться»: вариант + все правки
       const v = Math.min(222, Math.max(1, +h[1]));
-      let diff = {}; try { diff = JSON.parse(decodeURIComponent(escape(atob(h[3].replace(/-/g, '+').replace(/_/g, '/'))))); } catch (e) { diff = {}; }
-      S.P = Object.assign(L.fromVariant(v), diff); S.tab = h[2] || 'data'; S.shared = true;
+      try {
+        const diff = JSON.parse(decodeURIComponent(escape(atob(h[3].replace(/-/g, '+').replace(/_/g, '/')))));
+        S.P = readParams(diff, v); S.shared = true;
+      } catch (e) { S.P = L.fromVariant(v); toast('Не удалось прочитать правки в ссылке. Открыт исходный вариант.'); }
+      S.tab = h[2] || 'data';
     } else if (h) {
       const v = Math.min(222, Math.max(1, +h[1]));
       S.P = (st && st.P && st.P.variant === v) ? Object.assign(L.defaults(), st.P) : L.fromVariant(v);
@@ -67,24 +70,28 @@
   }
   function setHash() { try { history.replaceState(null, '', '#v' + S.P.variant + '-' + S.tab); } catch (e) { /* ignore */ } }
 
-  function recompute() {
+  function recompute(updateForm = false) {
     try { S.R = L.compute(S.P); S.err = null; }
-    catch (e) { console.error(e); S.err = e; }
+    catch (e) {
+      if (updateForm) { S.P = S.R.P; toast('Проверьте параметры. Сохранены предыдущие значения.'); refreshData(); return; }
+      console.error(e); S.err = e;
+    }
     S.sims = {};
+    if (S.tab !== 'data' && !labsOn().includes(S.tab)) S.tab = 'data';
     save(); setHash();
     renderTop();
-    renderTab();
+    if (updateForm) refreshData(); else renderTab();
   }
 
   /* ---------------- KaTeX ---------------- */
   function texify(s) { return String(s).replace(/_\{(max|min)\}/g, '_{\\mathrm{$1}}').replace(/([А-Яа-яЁё][А-Яа-яЁё.]*)/g, '\\text{$1}'); }
-  function tex(s, display) {
-    try { return katex.renderToString(texify(s), { displayMode: !!display, throwOnError: false, strict: 'ignore', output: 'html' }); }
+  function tex(s, display, offline = false) {
+    try { return katex.renderToString(texify(s), { displayMode: !!display, throwOnError: false, strict: 'ignore', output: offline ? 'mathml' : 'html' }); }
     catch (e) { return '<code>' + esc(s) + '</code>'; }
   }
-  function esc(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  function esc(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
   const pw = v => String(v === undefined || v === null ? '' : v).replace(/·10\^(-?\d+)/g, (m, e) => '·10<sup>' + e.replace('-', '−') + '</sup>');
-  function cell(c) { c = pw(c); return /[_^{\\]/.test(c) && !/</.test(c) ? tex(c.replace(/Ω/g, '\\Omega').replace(/ε/g, '\\varepsilon').replace(/η/g, '\\eta').replace(/Δα/g, '\\Delta\\alpha').replace(/α/g, '\\alpha')) : c; }
+  function cell(c, offline) { c = pw(c); return /[_^{\\]/.test(c) && !/</.test(c) ? tex(c.replace(/Ω/g, '\\Omega').replace(/ε/g, '\\varepsilon').replace(/η/g, '\\eta').replace(/Δα/g, '\\Delta\\alpha').replace(/α/g, '\\alpha'), false, offline) : c; }
 
   /* ---------------- шапка ---------------- */
   function renderTop() {
@@ -98,19 +105,20 @@
   }
   function stamp(labNo) {
     const R = S.R;
-    return `<table class="stamp" aria-label="Штамп"><tr><td class="k">Работа</td><td class="v">${labNo ? 'ЛР № ' + labNo : 'Данные'}</td><td class="k">Лист</td><td class="v">${labsOn().indexOf('lr' + labNo) + 1} / ${labsOn().length}</td></tr>
+    return `<table class="stamp" aria-label="Штамп"><tr><td class="k">Работа</td><td class="v">${labNo ? 'ЛР № ' + labNo : 'Данные'}</td><td class="k">${labNo ? 'Лист' : 'ЛР'}</td><td class="v">${labNo ? (labsOn().indexOf('lr' + labNo) + 1) + ' / ' + labsOn().length : labsName(labsOn())}</td></tr>
       <tr><td class="k">Вариант</td><td class="v">${S.P.variant}${isEdited() ? '*' : ''}</td><td class="k">Случай</td><td class="v">${R.lr1.caseA ? 'Tм ≥ 4Tэ' : 'Tм < 4Tэ'}</td></tr>
       <tr><td class="k">Двигатель</td><td class="v" colspan="3">${R.lr1.mo.type} ${fnum(R.lr1.mo.P)} кВт, ${R.lr1.mo.U} В</td></tr>
       <tr><td class="k">Редуктор</td><td class="v" colspan="3">i = ${fnum(R.lr1.i)}</td></tr></table>`;
   }
   function isEdited() {
     const v = L.fromVariant(S.P.variant);
-    return ['Jn', 'Mc', 'W', 'E', 'M', 'eta', 'dAW', 'dAE'].some(k => +v[k] !== +S.P[k]);
+    return [...FIELDS, ...ADV].some(([k]) => String(v[k]) !== String(S.P[k]));
   }
 
   /* ---------------- вкладки ---------------- */
   function renderTab() {
     const main = $('#main');
+    if (window.Plotly) $$('.plot.js-plotly-plot', main).forEach(el => Plotly.purge(el));
     if (S.err) { main.innerHTML = `<div class="sheet"><div class="sheet-body"><div class="note bad" style="margin-top:20px">Ошибка расчёта: ${esc(S.err.message)}. Проверьте исходные данные.</div></div></div>`; return; }
     if (S.tab !== 'data' && !labsOn().includes(S.tab)) S.tab = 'data';   // работа не выполняется для этого двигателя
     if (S.tab === 'data') renderData(main);
@@ -164,7 +172,7 @@
   function spy() {
     if (!tocList.length) return;
     if (tocLock) { markToc(tocLock); return; }
-    const lim = window.innerWidth <= 960 ? 150 : 110;
+    const lim = window.innerWidth <= 960 ? 150 : $('.top').offsetHeight + 68;
     let act = tocList[0].id;
     for (const it of tocList) { if (it.el.getBoundingClientRect().top - lim <= 0) act = it.id; else break; }
     // внизу страницы короткие последние разделы не могут дойти до верха — берём последний видимый заголовок
@@ -201,6 +209,43 @@
     ['Tf0', 'T<sub>ф</sub>', 'Предварительная Tф', 'с'], ['Nr', 'N', 'Минимальное отношение Tрс2/Tрс3', ''],
     ['T0', 'T<sub>0</sub>', 'Период квантования', 'с'], ['T1zh', 'T<sub>1ж</sub>', 'Для ν = 1 («auto» или число)', 'с']
   ];
+  function numberInput(raw) {
+    const text = raw.trim().replace(',', '.').replace('−', '-');
+    return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(text) ? Number(text) : NaN;
+  }
+  function fieldError(k, v) {
+    if (k === 'T1zh' && v === 'auto') return '';
+    if (!Number.isFinite(v)) return 'Введите число';
+    if (k === 'M' && v <= 1) return 'Показатель колебательности должен быть больше 1';
+    if (k === 'eta' && (v <= 0 || v > 1)) return 'КПД должен быть больше 0 и не больше 1';
+    if (k === 'p' && (!Number.isInteger(v) || v < 2)) return 'Число пульсаций должно быть целым и больше 1';
+    if (k === 'mph' && !Number.isInteger(v)) return 'Число фаз должно быть целым';
+    return v > 0 ? '' : 'Значение должно быть положительным';
+  }
+  // Ссылки содержат только изменения, старые сохранения могут не содержать новых полей.
+  function readParams(src, variant = src?.variant) {
+    if (!src || typeof src !== 'object' || Array.isArray(src) || !Number.isInteger(variant) || !D.variants[variant - 1]) throw new Error('Вариант');
+    const p = L.fromVariant(variant);
+    for (const k of Object.keys(p)) if (k !== 'variant' && Object.hasOwn(src, k)) p[k] = src[k];
+    if (p.T1zh === '2') p.T1zh = 2;
+    if (p.T1zh == null || p.T1zh === '') p.T1zh = 'auto';
+    for (const [k] of [...FIELDS, ...ADV]) if (fieldError(k, p[k])) throw new Error(k);
+    const index = (list, i) => Number.isInteger(i) && list[i];
+    if (!(p.motor === 'auto' || index(D.motors, p.motor)) || !index(D.tachs, p.tach) || !index(D.vts, p.vt) ||
+        ![p.C1, p.C2].every(c => c === 'auto' || D.caps.includes(c)) || !Number.isFinite(p.xa) ||
+        ![0, 57].includes(p.deg57) || ![-1, 1, 2, 3, 4, 5, 6].includes(p.dec) ||
+        ![p.roundGear, p.roundManual, p.allLabs].every(x => typeof x === 'boolean') ||
+        !['auto', 'manual'].includes(p.lr5mode)) throw new Error('Настройки');
+    for (const kind of ['pid', 'idr']) if (src[kind]) {
+      p[kind] = {};
+      for (const k of ['K', 'T1', 'T2', 'T3', ...(kind === 'idr' ? ['T4'] : [])]) {
+        const v = src[kind][k];
+        if (!Number.isFinite(v) || v <= 0) throw new Error(kind);
+        p[kind][k] = v;
+      }
+    }
+    return p;
+  }
   function fld(key, sym, label, unit, val, changed, hint) {
     return `<div class="fld${changed ? ' changed' : ''}"><label for="f-${key}"><span>${label}</span><span class="sym">${sym}</span></label>
       <div class="inp${unit ? " has-u" : ""}"><input id="f-${key}" data-key="${key}" inputmode="decimal" value="${esc(typeof val === "number" ? String(val).replace(".", ",") : val)}" autocomplete="off">${unit ? `<span class="unit">${unit}</span>` : ''}</div>${hint ? `<span class="hint">${hint}</span>` : ''}</div>`;
@@ -261,8 +306,12 @@
           F(`Минимальный запас над границей ${fnum(zone.gap1)} дБ`) +
           TX(zone.gap1 < 3 ? 'Запас меньше 3 дБ.' : zone.wc1 > wcLim ? 'Проверьте полосу контура скорости.' : 'Запас не менее 3 дБ.');
       };
+      if (!auto && String(cur) !== '2') return { items: [
+        { l: 'Подбирать', body: body(Ra) }, { l: '2 с, как в методичке', body: body(Rb) },
+        { l: 'Своё значение', body: body(S.R), on: true }
+      ] };
       const same = Math.abs(Ra.lr5.T1zh1 - 2) < 1e-9;
-      const note = (same ? 'В этом варианте T<sub>1ж</sub> = 2 с и так допустима, поэтому расчёт не меняется. ' : '') + (!auto && String(cur) !== '2' ? `Сейчас задано своё значение T<sub>1ж</sub> = ${fnum(+cur)} с (в «Константах методики»).` : '');
+      const note = same ? 'Автоматический подбор для этого варианта тоже даёт 2 с.' : '';
       return { la: 'Подбирать (рекомендуется)', a: body(Ra), lb: '2 с, как в методичке', b: body(Rb), b_on: !auto, note };
     },
     allLabs() {
@@ -371,7 +420,8 @@
     const base = L.fromVariant(S.P.variant), diff = {};
     for (const k of Object.keys(S.P)) if (k !== 'variant' && JSON.stringify(S.P[k]) !== JSON.stringify(base[k])) diff[k] = S.P[k];
     let h = '#v' + S.P.variant + '-' + S.tab;
-    if (Object.keys(diff).length) h += '&s=' + btoa(unescape(encodeURIComponent(JSON.stringify(diff)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    // Даже пустой набор правок отличает отправленную ссылку от локальной вкладки.
+    h += '&s=' + btoa(unescape(encodeURIComponent(JSON.stringify(diff)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     return location.href.split('#')[0] + h;
   }
   function share() {
@@ -400,6 +450,35 @@
     return autoRowHtml() + getSlots().map((sl, k) => `<div class="opt slot${sl ? '' : ' empty'}"><div class="opt-t"><b><i class="slot-no">${k + 1}</i>${sl ? esc(sl.name) : 'Пустой слот'}</b><span>${sl ? slotMeta(sl) : 'Сохраните сюда текущее состояние'}</span></div><div class="opt-c slot-act">
       <button class="btn" data-slot-save="${k}">${sl ? 'Перезаписать' : 'Сохранить'}</button>${sl ? `<button class="btn primary" data-slot-load="${k}">Загрузить</button><button class="btn icon-x" data-slot-del="${k}" title="Удалить" aria-label="Удалить слот ${k + 1}">✕</button>` : ''}</div></div>`).join('');
   }
+  function importSlots(data) {
+    if (data?.app !== 'ep-lr' || !Array.isArray(data.slots ?? []) || (!data.current && !data.slots)) throw new Error('Формат файла');
+    const slots = getSlots();
+    const normalize = sl => {
+      const P = readParams(sl.P), T = { ...T_DEF };
+      for (const k of Object.keys(T)) if (Object.hasOwn(sl.T || {}, k)) {
+        if (k === 'listings') T[k] = MATLIST.mode(sl.T[k]);
+        else if (typeof sl.T[k] === typeof T[k]) T[k] = sl.T[k];
+        else throw new Error('Титульный лист');
+      }
+      return { P, T };
+    };
+    const known = new Set(slots.filter(Boolean).map(sl => JSON.stringify(normalize(sl))));
+    let added = 0, missed = 0;
+    for (const sl of [...(data.slots || []), data.current]) {
+      if (!sl) continue;
+      const item = normalize(sl), id = JSON.stringify(item);
+      if (known.has(id)) continue;
+      known.add(id);
+      const k = slots.indexOf(null);
+      if (k < 0) { missed++; continue; }
+      const name = typeof sl.name === 'string' && sl.name.trim() ? sl.name : 'Вариант ' + item.P.variant + ' из файла';
+      slots[k] = { ...item, name, at: Number.isFinite(sl.at) ? sl.at : Date.now(), mo: typeof sl.mo === 'string' ? sl.mo : '' };
+      added++;
+    }
+    if (added && !putSlots(slots)) return;
+    if (!added && !missed) toast('Новых сохранений в файле нет');
+    else toast('Добавлено сохранений: ' + added + (missed ? '. Не хватило места для ' + missed : ''));
+  }
   function bindSlots() {
     const box = $('#slots'); if (!box) return;
     const redraw = () => { box.innerHTML = slotsHtml(); bindSlots(); };
@@ -427,26 +506,58 @@
       const rd = new FileReader();
       rd.onload = () => {
         try {
-          const j = JSON.parse(rd.result); if (!j || j.app !== 'ep-lr' || !Array.isArray(j.slots)) throw new Error('fmt');
-          const a = getSlots(); let n = 0;
-          j.slots.forEach(sl => { if (!sl || !sl.P) return; let k = a.findIndex(x => !x); if (k < 0) return; a[k] = sl; n++; });
-          if (putSlots(a)) { toast(n ? 'Импортировано сохранений: ' + n : 'Нет свободных слотов или пустой файл'); redraw(); }
+          importSlots(JSON.parse(rd.result));
+          redraw();
         } catch (e) { toast('Это не файл сохранений утилиты'); }
         im.value = '';
       };
+      rd.onerror = () => { im.value = ''; toast('Не удалось прочитать файл сохранений'); };
       rd.readAsText(f);
     };
   }
+  function motorOptions(P, R) {
+    return ['<option value="auto">Автоматически — ' + esc(D.motors[R.motorAuto].type + ' ' + fnum(D.motors[R.motorAuto].P) + ' кВт, ' + D.motors[R.motorAuto].U + ' В') + '</option>']
+      .concat(D.motors.map(mo => { const e = L.evalMotor(mo, P); const ok = mo.P * 1000 >= R.lr1.Ptr && e.ok; return `<option value="${mo.id}">${ok ? '✓' : '·'} ${esc(mo.type)} — ${fnum(mo.P)} кВт, ${mo.U} В, ${mo.n} об/мин</option>`; }));
+  }
+  function reportButtons() {
+    return `<button class="btn primary dl-all" data-docx="all">${dlIcon()} Единый отчёт по ЛР ${labsName(labsOn())} (.docx)</button>${labsOn().map(t => `<button class="btn" data-docx="${t}">${dlIcon()} ЛР № ${t.slice(2)}</button>`).join('')}`;
+  }
+  function bindReports() {
+    $$('#main [data-docx]').forEach(b => b.onclick = () => makeDocx(b.dataset.docx === 'all' ? labsOn() : [b.dataset.docx], b));
+  }
+  // При change браузер ещё переводит фокус или обрабатывает клик.
+  // Обновляем только результаты и зависимые списки, оставляя поля на месте.
+  function refreshData() {
+    const { P, R } = S, V = L.fromVariant(P.variant);
+    $('#main .stamp').outerHTML = stamp(0);
+    $('#f-motor').innerHTML = motorOptions(P, R).join('');
+    for (const el of $$('#main input[data-key], #main select[data-key]')) {
+      const k = el.dataset.key;
+      el.value = el.tagName === 'SELECT' ? P[k] : String(P[k]).replace('.', ',');
+      el.closest('.fld').classList.toggle('changed', String(P[k]) !== String(V[k]));
+    }
+    for (const group of $$('#main .seg[data-scope="P"]')) {
+      const k = group.dataset.key;
+      $$('button', group).forEach(b => b.setAttribute('aria-checked', String(b.dataset.val === String(P[k]))));
+      refreshPv(k);
+    }
+    if (MATLIST.mode(S.T.listings) === 'short') refreshPv('listings');
+    const grid = $('#main .dl-grid');
+    if (grid.dataset.labs !== labsName(labsOn())) {
+      grid.dataset.labs = labsName(labsOn());
+      grid.innerHTML = reportButtons();
+      bindReports();
+      $('#zip-all').innerHTML = `${dlIcon()} Архив ЛР ${labsName(labsOn())} (.zip)`;
+    }
+  }
   function renderData(main) {
     const P = S.P, R = S.R, V = L.fromVariant(P.variant);
-    const motorOpts = ['<option value="auto">Автоматически — ' + esc(D.motors[R.motorAuto].type + ' ' + fnum(D.motors[R.motorAuto].P) + ' кВт, ' + D.motors[R.motorAuto].U + ' В') + '</option>']
-      .concat(D.motors.map(mo => { const e = L.evalMotor(mo, P); const ok = mo.P * 1000 >= R.lr1.Ptr && e.ok; return `<option value="${mo.id}">${ok ? '✓' : '·'} ${esc(mo.type)} — ${fnum(mo.P)} кВт, ${mo.U} В, ${mo.n} об/мин</option>`; }));
     const capOpts = () => ['<option value="auto">Автоматически</option>'].concat(D.caps.map(c => `<option value="${c}">${fnum(c)} мкФ</option>`)).join('');
     const vrows = D.variants.map(v => `<tr data-v="${v.no}" class="${v.no === P.variant ? 'on' : ''}"><td class="num">${v.no}</td><td class="num">${v.Jn}</td><td class="num">${v.Mc}</td><td class="num">${v.W}</td><td class="num">${v.E}</td><td class="num">${fnum(v.M)}</td><td class="num">${fnum(v.eta)}</td><td class="num">${v.dAW}</td><td class="num">${v.dAE}</td></tr>`).join('');
     const sel = (key, label, sym, opts) => `<div class="fld"><label for="f-${key}"><span>${label}</span>${sym ? `<span class="sym">${sym}</span>` : ''}</label><select id="f-${key}" data-key="${key}">${opts}</select></div>`;
     main.innerHTML = `<article class="sheet">
       <header class="sheet-head"><div><div class="eyebrow">Система исходных данных · табл. П.8</div><h1>Вариант ${P.variant}</h1>
-        <p class="lead">Выберите вариант вверху страницы — все шесть работ пересчитаются автоматически. Любое значение можно изменить: изменённые поля подсвечиваются.</p></div>
+        <p class="lead">Выберите вариант вверху страницы. Параметры можно менять вручную. Список работ и результаты обновятся автоматически.</p></div>
         ${stamp(0)}
       </header>
       <div class="sheet-body rep data-page">
@@ -461,7 +572,7 @@
           <h2>2. Выбор элементов</h2>
           <p class="dlead">По умолчанию элементы подбираются по методике автоматически. Выберите вручную, если нужно совпасть с примером методички или с расчётом преподавателя. Знак ✓ — двигатель проходит все проверки.</p>
           <div class="form-grid fg3">
-            ${sel('motor', 'Двигатель', 'табл. П.1', motorOpts.join(''))}
+            ${sel('motor', 'Двигатель', 'табл. П.1', motorOptions(P, R).join(''))}
             ${sel('tach', 'Тахогенератор', 'табл. П.4', D.tachs.map((t, k) => `<option value="${k}">${t.name} — ${fnum(t.Cu)} мВ/(об/мин), ${t.n} об/мин</option>`).join(''))}
             ${sel('vt', 'Вращающийся трансформатор', 'табл. П.7', D.vts.map((t, k) => `<option value="${k}">${t.name} — ${t.U} В, ${t.f} Гц</option>`).join(''))}
             ${sel('C2', 'Конденсатор C2 регулятора', 'T<sub>рс1</sub> = R3·C2', capOpts())}
@@ -503,7 +614,7 @@
             ${optRow('Улучшение читаемости', 'Не разрывать абзацы, списки, листинги и пояснение с формулой между страницами.', sw('readable'))}
           </div>
           <h3>Скачать</h3>
-          <div class="dl-grid"><button class="btn primary dl-all" data-docx="all">${dlIcon()} Единый отчёт по ЛР ${labsName(labsOn())} (.docx)</button>${labsOn().map(t => `<button class="btn" data-docx="${t}">${dlIcon()} ЛР № ${t.slice(2)}</button>`).join('')}</div>
+          <div class="dl-grid" data-labs="${labsName(labsOn())}">${reportButtons()}</div>
           <p class="dhint">Единый отчёт — общий титульный лист, каждая работа с новой страницы; отдельные — по одному на работу.</p>
           <div class="dact"><button class="btn" id="zip-all">${dlIcon()} Архив ЛР ${labsName(labsOn())} (.zip)</button></div>
           <p class="dhint">Архив: все скрипты MATLAB и программы CoDeSys по работам, отчёты Word (отдельные и единый), полный расчёт в HTML, графики PNG и данные CSV.</p>
@@ -513,7 +624,7 @@
           <p class="dlead">Текущее состояние запоминается автоматически и восстанавливается при следующем открытии сайта; отдельно ведётся автосохранение — к нему можно вернуться, если загрузили не тот слот. Чтобы держать несколько наборов (например, свой вариант и вариант одногруппника), сохраните их в слоты: в слот попадают все параметры, выбранные элементы, методика расчёта и данные отчёта.</p>
           <div class="opts slots" id="slots">${slotsHtml()}</div>
           <div class="dact"><button class="btn" id="share2">${LINK_ICON} Скопировать ссылку на расчёт</button><button class="btn" id="slots-exp">${dlIcon()} Экспорт в файл</button><label class="btn" for="slots-imp-f">Импорт из файла</label><input type="file" id="slots-imp-f" accept=".json,application/json" hidden></div>
-          <p class="dhint">Ссылка содержит вариант и все ваши правки (элементы, методику, константы) — по ней одногруппник откроет ровно этот расчёт; данные титульного листа в ссылку не попадают. Та же кнопка есть в шапке сайта. Слоты хранятся только в этом браузере на этом устройстве. Чтобы перенести их на другое устройство или не потерять при очистке браузера, сохраните файл экспорта.</p>
+          <p class="dhint">Ссылка передаёт вариант и параметры расчёта без данных титульного листа. Файл экспорта содержит текущий расчёт, сохранённые варианты и титульные листы. При импорте новые расчёты попадут в свободные слоты. Открытый расчёт и занятые слоты сохранятся.</p>
         </section>
       </div></article>`;
     bindSlots();
@@ -521,16 +632,20 @@
     $('#share2').onclick = share;
     $('#f-motor').value = String(P.motor); $('#f-tach').value = String(P.tach); $('#f-vt').value = String(P.vt);
     $('#f-C1').value = String(P.C1); $('#f-C2').value = String(P.C2);
-    $$('#main input[data-key], #main select[data-key]').forEach(el => el.addEventListener('change', onField));
+    $$('#main input[data-key], #main select[data-key]').forEach(el => {
+      el.addEventListener('change', onField);
+      if (el.tagName === 'INPUT') el.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) onField(e); };
+      el.closest('.fld').classList.toggle('changed', String(P[el.dataset.key]) !== String(V[el.dataset.key]));
+    });
     $$('#main .seg button').forEach(b => b.onclick = () => {
       const g = b.parentElement, raw = b.dataset.val, v = g.dataset.kind === 'bool' ? raw === 'true' : g.dataset.kind === 'str' ? raw : +raw;
       $$('button', g).forEach(x => x.setAttribute('aria-checked', String(x === b)));
-      if (g.dataset.scope === 'P') { S.P[g.dataset.key] = v; recompute(); } else { S.T[g.dataset.key] = v; saveT(); refreshPv(g.dataset.key); }
+      if (g.dataset.scope === 'P') { S.P = { ...S.P, [g.dataset.key]: v }; recompute(true); } else { S.T[g.dataset.key] = v; saveT(); refreshPv(g.dataset.key); }
     });
     $('#reset-var').onclick = () => { S.P = L.fromVariant(S.P.variant); recompute(); };
     $('#go-lr1').onclick = () => go('lr1');
     $$('#main [data-tkey]').forEach(el => el.addEventListener('change', () => { S.T[el.dataset.tkey] = el.type === 'checkbox' ? el.checked : el.value; saveT(); refreshPv(el.dataset.tkey); }));
-    $$('#main [data-docx]').forEach(b => b.onclick = () => makeDocx(b.dataset.docx === 'all' ? labsOn() : [b.dataset.docx], b));
+    bindReports();
     $$('.var-table tr[data-v]').forEach(tr => tr.onclick = () => setVariant(+tr.dataset.v));
   }
   function tfld(key, label, ph) {
@@ -544,13 +659,14 @@
     else {
       const raw = el.value.trim().replace(',', '.');
       if (k === 'T1zh' && (raw === '' || raw.toLowerCase() === 'auto' || raw.toLowerCase() === 'авто')) v = 'auto';
-      else { v = parseFloat(raw); if (!isFinite(v)) { toast('Введите число'); el.value = S.P[k]; return; } }
-      if (k === 'M' && v <= 1) { toast('Показатель колебательности должен быть больше 1'); el.value = S.P[k]; return; }
-      if (k === 'eta' && (v <= 0 || v > 1)) { toast('КПД должен быть в пределах 0…1'); el.value = S.P[k]; return; }
-      if (v <= 0 && !['xa'].includes(k)) { toast('Значение должно быть положительным'); el.value = S.P[k]; return; }
+      else v = numberInput(raw);
+      const error = fieldError(k, v);
+      if (error) { toast(error); el.value = String(S.P[k]).replace('.', ','); return; }
+      el.value = String(v).replace('.', ',');
     }
-    S.P[k] = v;
-    recompute();
+    if (String(S.P[k]) === String(v)) return;
+    S.P = { ...S.P, [k]: v };
+    recompute(true);
   }
   function setVariant(v) { v = Math.min(222, Math.max(1, v)); const keep = {}; ['roundManual', 'roundGear', 'deg57', 'dec', 'allLabs', 'T1zh'].forEach(k => keep[k] = S.P[k]); S.P = Object.assign(L.fromVariant(v), keep); recompute(); }
 
@@ -568,14 +684,14 @@
     }
     return '';
   }
-  function renderItems(items, tab) {
+  function renderItems(items, tab, offline = false) {
     let h = '', fig = 0; const seen = {};
     for (const it of items) {
       switch (it.k) {
-        case 'h': h += `<h2>${esc(it.t)}</h2>` + (window.MDOC ? MDOC.theory(tab, it.t) : ''); break;
+        case 'h': h += `<h2>${esc(it.t)}</h2>` + (!offline && window.MDOC ? MDOC.theory(tab, it.t) : ''); break;
         case 'p': h += `<p${it.lead ? ' class="lead-in"' : ''}>${pw(it.t)}</p>`; break;
         case 'note': h += `<div class="note ${it.kind}">${pw(it.t)}</div>`; break;
-        case 'tex': h += calcCard(it.t, window.EXPLAIN ? EXPLAIN.texDesc(it.t) : ''); break;
+        case 'tex': h += calcCard(it.t, window.EXPLAIN ? EXPLAIN.texDesc(it.t) : '', null, offline); break;
         case 'eq': {
           let s = it.lhs;
           if (it.formula) s += '=' + it.formula;
@@ -584,12 +700,12 @@
           let d = window.EXPLAIN ? EXPLAIN.eqDesc(it.lhs) : '';
           if (it.lhs === 'R_2' && /U_\{вых\}/.test(it.formula)) d = 'Сопротивление R2 стабилизатора LM317/LM337, задающее выходное напряжение ±15 В для питания операционных усилителей.';
           const n = seen[it.lhs] = (seen[it.lhs] || 0) + 1, ck = tab + '|' + it.lhs + '|' + n;
-          CHKIDX[ck] = { tab, lhs: it.lhs, n, val: it.val, unit: it.unit || '', order: Object.keys(CHKIDX).length };
-          h += calcCard(s, d, ck); break;
+          if (!offline) CHKIDX[ck] = { tab, lhs: it.lhs, n, val: it.val, unit: it.unit || '', order: Object.keys(CHKIDX).length };
+          h += calcCard(s, d, ck, offline); break;
         }
-        case 'check': h += `<div class="check ${it.ok ? '' : 'bad'}"><span class="mark">${it.ok ? '✓' : '!'}</span><div class="body">${tex(it.tex, false)}<div class="ct">${it.t || ''}</div></div></div>`; break;
-        case 'table': h += `<div class="tbl"><table>${it.caption ? `<caption>${esc(it.caption)}</caption>` : ''}<thead><tr>${it.head.map(c => `<th>${cell(c)}</th>`).join('')}</tr></thead><tbody>${it.rows.map(r => `<tr>${r.map(c => `<td>${cell(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`; break;
-        case 'code': h += codeBlock(it.t, it.title, it.lang); break;
+        case 'check': h += `<div class="check ${it.ok ? '' : 'bad'}"><span class="mark">${it.ok ? '✓' : '!'}</span><div class="body">${tex(it.tex, false, offline)}<div class="ct">${it.t || ''}</div></div></div>`; break;
+        case 'table': h += `<div class="tbl"><table>${it.caption ? `<caption>${esc(it.caption)}</caption>` : ''}<thead><tr>${it.head.map(c => `<th>${cell(c, offline)}</th>`).join('')}</tr></thead><tbody>${it.rows.map(r => `<tr>${r.map(c => `<td>${cell(c, offline)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`; break;
+        case 'code': h += offline ? `<h3>${esc(it.title)}</h3><pre>${esc(mcode(it.t, it.lang))}</pre>` : codeBlock(it.t, it.title, it.lang); break;
         case 'plot': fig++; h += `<figure class="fig"><div class="plot" id="p-${it.id}"><div class="plot-wait"><span><span class="spinner"></span>Моделирование…</span></div></div><figcaption><span><b>Рис. ${tab.slice(2)}.${fig}.</b> ${esc(it.title)}</span></figcaption></figure>` + (it.id === 'lr5_bode_pid' ? approxForm('pid') : it.id === 'lr5_bode_id' ? approxForm('id') : ''); break;
         case 'diagram': h += `<div class="diagram" id="d-${it.id}" data-scheme="${it.id}"><p class="dcap">${esc(it.title)}</p></div>`; break;
         case 'simres': h += `<div class="tbl" id="s-${it.id}"><table><caption>${esc(it.title)}</caption><tbody><tr><td><span class="spinner"></span>Идёт моделирование…</td></tr></tbody></table></div>`; break;
@@ -599,15 +715,16 @@
   }
   const LINK_ICON = '<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.6 9.4a2.6 2.6 0 0 0 3.7 0l2.4-2.4a2.6 2.6 0 0 0-3.7-3.7l-.9.9M9.4 6.6a2.6 2.6 0 0 0-3.7 0L3.3 9a2.6 2.6 0 0 0 3.7 3.7l.9-.9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
   let calcSeq = 0;
-  const CALC = {};
+  let CALC = {};
   const ICON_COPY = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
-  function calcCard(src, desc, ck) {
+  function calcCard(src, desc, ck, offline) {
+    if (offline) return `<div class="calc"><div class="calc-math">${tex(src, true, true)}</div>${desc ? `<div class="calc-desc">${esc(desc)}</div>` : ''}</div>`;
     const id = 'f' + (++calcSeq); CALC[id] = src;
     const chk = ck && CHK.on ? chkRow(ck) : '';
     return `<div class="calc"><div class="calc-math">${tex(src, true)}</div><div class="calc-tools"><button class="calc-btn" data-mml="${id}" title="Копировать формулу для Word (MathML)" aria-label="Копировать формулу для Word">${ICON_COPY}</button><button class="calc-btn tx" data-tex="${id}" title="Копировать как LaTeX" aria-label="Копировать как LaTeX">TeX</button></div>${desc ? `<div class="calc-desc">${esc(desc)}</div>` : ''}${chk}</div>`;
   }
   /* ---------- сверка с ручным расчётом ---------- */
-  const CHKIDX = {};
+  let CHKIDX = {};
   const CHK = (() => { let c = null; try { c = JSON.parse(localStorage.getItem('ep-check') || 'null'); } catch (e) { c = null; } return Object.assign({ on: false, vals: {} }, c || {}); })();
   function saveChk() { try { localStorage.setItem('ep-check', JSON.stringify(CHK)); } catch (e) { /* ignore */ } }
   const chkKey = ck => S.P.variant + '|' + ck;
@@ -632,7 +749,7 @@
     out.push({ t: P.deg57 ? 'перевести градусы точно (π/180), а не делением на 57' : 'перевести градусы делением на 57', p: { deg57: P.deg57 ? 0 : 57 } });
     out.push({ t: P.roundManual ? 'не округлять промежуточные параметры' : 'округлять промежуточные параметры до 0,001', p: { roundManual: !P.roundManual } });
     out.push({ t: P.roundGear ? 'не округлять передаточное число до целого' : 'округлить передаточное число до целого', p: { roundGear: !P.roundGear } });
-    out.push({ t: 'перевести градусы делением на 57 и не округлять передаточное число', p: { deg57: P.deg57 ? 0 : 57, roundGear: !P.roundGear } });
+    out.push({ t: out[0].t + ' и ' + out[2].t, p: { deg57: P.deg57 ? 0 : 57, roundGear: !P.roundGear } });
     const cur = R.motorId, Ptr = R.lr1.Ptr;
     D.motors.forEach((mo, k) => {
       if (k === cur || mo.P * 1000 < Ptr * 0.95 || mo.P > R.lr1.mo.P * 3) return;
@@ -644,11 +761,14 @@
   }
   let chkRun = 0;
   async function verdict(ck, row) {
+    if (!row.isConnected) return;
+    const run = String(++chkRun); row.dataset.run = run;
+    const stale = () => !row.isConnected || row.dataset.run !== run;
     const out = $('.chk-v', row), c = CHKIDX[ck];
     const raw = CHK.vals[chkKey(ck)];
     row.classList.remove('ok', 'warn', 'bad');
     if (raw === undefined || raw === '') { out.innerHTML = ''; return; }
-    const u = +raw, v = c.val;
+    const u = numberInput(String(raw)), v = c.val;
     if (!isFinite(u)) { out.textContent = 'Введите число'; row.classList.add('warn'); return; }
     const dv = relDev(u, v), pc = x => String(+(x * 100).toFixed(x < 0.01 ? 2 : 1)).replace('.', ',') + ' %';
     if (dv <= TOL) { row.classList.add('ok'); out.innerHTML = '✓ Совпадает' + (dv > 0.0005 ? ` (разница ${pc(dv)} — округление)` : ''); return 'ok'; }
@@ -663,11 +783,11 @@
     const okOthers = entered.filter(([k, x]) => relDev(+CHK.vals[chkKey(k)], x.val) <= TOL);
     row.classList.add('bad');
     out.innerHTML = `✗ Расхождение ${pc(dv)} (утилита: ${fnum(v)}). <span class="spinner"></span> Ищу причину…`;
-    const run = ++chkRun; row.dataset.run = run;
     for (const sc of scenarios()) {
-      if (row.dataset.run !== String(run)) return;
+      if (stale()) return;
       const av = altItemVal(sc.p, ck);
       await new Promise(r => setTimeout(r, 0));
+      if (stale()) return;
       if (av === undefined || relDev(u, av) > TOL) continue;
       // объяснение должно согласовываться с остальными вашими совпавшими значениями
       if (okOthers.some(([k]) => { const a = altItemVal(sc.p, k); return a === undefined || relDev(+CHK.vals[chkKey(k)], a) > TOL; })) continue;
@@ -675,7 +795,7 @@
       out.innerHTML = `≈ Ваше значение получается, если ${esc(sc.t)} (${fnum(av)}). Расчёт сам по себе верный — отличаются исходные допущения.${sc.mo ? ' Выбрать этот двигатель можно на вкладке «Данные».' : ' Переключить можно в разделе «Методика расчёта» на вкладке «Данные».'}`;
       return 'warn';
     }
-    if (row.dataset.run !== String(run)) return;
+    if (stale()) return;
     if (dv <= 0.025) { row.classList.remove('bad'); row.classList.add('warn'); out.innerHTML = `≈ Близко: расхождение ${pc(dv)} (утилита: ${fnum(v)}). Обычно так бывает, когда промежуточные величины округлены сильнее — например, коэффициент взят с двумя знаками. Ошибкой это не считается.`; return 'warn'; }
     out.innerHTML = `✗ Расхождение ${pc(dv)} (утилита: ${fnum(v)}). ` + (prev.length
       ? `Возможно, это следствие расхождения выше: ${prev.map(([, x]) => tex(x.lhs, false)).join(', ')}. Начните сверку с первого несовпадающего значения.`
@@ -763,7 +883,7 @@
     // Расчётные подсказки заполняют поля. Пересчёт модели — по кнопке «Применить».
     const read = (kind, k) => {
       const field = $('#ap-' + kind + '-' + k);
-      const v = Number(field.value.trim().replace(',', '.'));
+      const v = numberInput(field.value);
       if (!field.dataset.exact) return v;
       const exact = Number(field.dataset.exact);
       return v === +exact.toPrecision(6) ? exact : v;
@@ -805,6 +925,7 @@
   }
 
   function renderLab(main, tab) {
+    CALC = {}; CODE = {}; CHKIDX = {};
     const R = S.R, no = tab.slice(2);
     const rep = R['L' + no], on = labsOn(), k = on.indexOf(tab), prv = on[k - 1], nxt = on[k + 1];
     main.innerHTML = `<article class="sheet">
@@ -828,8 +949,7 @@
         el.insertAdjacentHTML('beforeend', model.svg());
       }
     });
-    drawStatic(tab);
-    runSims(tab);
+    if (SIMKEY[tab].length) runSims(tab);
   }
   function leadText(tab) {
     return {
@@ -843,31 +963,6 @@
   }
 
   /* ---------- графики без моделирования ---------- */
-  function drawStatic(tab) {
-    const R = S.R;
-    try {
-      if (tab === 'lr3') {
-        const w = NC.logspace(-1, 4.3, 700);
-        const bd = NC.bodeData(x => NC.freq(R.lr3.Wks, x), w);
-        CH.bode($('#p-lr3_bode'), [{ w, mag: bd.mag, ph: bd.ph, name: 'Wкс(jω)' }], R.lr3.mg3);
-      }
-      if (tab === 'lr4') {
-        const w = NC.logspace(-1, 4.6, 700);
-        const bd = NC.bodeData(R.lr4.Wol4, w);
-        CH.bode($('#p-lr4_bode'), [{ w, mag: bd.mag, ph: bd.ph, name: 'Wкс(jωυ)' }], R.lr4.mg4, { xl: 'ωυ, с⁻¹' });
-        const wn = NC.logspace(0, 5, 1500); const nb = NC.bodeData(R.lr4.Wol4, wn);
-        CH.nyquist($('#p-lr4_nyq'), nb.re, nb.im);
-        // реакция регулятора на единичный скачок
-        const ss = R.lr4.ss4; let x = ss.A.map(() => 0); const tt = [], yy = [];
-        const N = Math.min(80, Math.round(0.05 / S.P.T0));
-        for (let k = 0; k <= N; k++) { let y = ss.D[0][0]; ss.C[0].forEach((c, j) => y += c * x[j]); tt.push(k * S.P.T0); yy.push(y); x = ss.A.map((r, i) => r.reduce((s, a, j) => s + a * x[j], 0) + ss.B[i][0]); }
-        CH.stem($('#p-lr4_reg'), tt, yy, 't = kT0, с', 'uрс(kT0)');
-      }
-      if (tab === 'lr5') {
-        drawForbidden(); drawRegBode('pid'); drawRegBode('id');
-      }
-    } catch (e) { console.error(e); }
-  }
   function drawForbidden(el, opts) {
     const { KW, w0, Ta, Tb, T1zh1, zone } = S.R.lr5;
     const { wk, Lk, wx, L1, L2, bound, wc1, wc2 } = zone;
@@ -977,8 +1072,9 @@
   /* ---------- моделирование ---------- */
   async function getSim(key) {
     if (S.sims[key]) return S.sims[key];
-    await sleep(0);
     const R = S.R; let r;
+    await sleep(0);
+    if (S.R !== R || S.sims[key]) return S.sims[key];
     switch (key) {
       case 'lr2': r = L.simLR2(R); break;
       case 'lr3': r = L.simSpeed(R, false); break;
@@ -1043,49 +1139,45 @@
     }
     return rows;
   }
+  const SIMKEY = { lr2: ['lr2'], lr3: ['lr3'], lr4: ['lr3', 'lr4'], lr5: ['lr5pid', 'lr5id'], lr6: ['lr6pid', 'lr6id'], lr1: [] };
+  function simRows(id) {
+    const key = id.slice(3).replace('_', ''), r = S.sims[key];
+    if (!r) return null;
+    return key === 'lr2' ? rowsLR2(r) : key === 'lr3' ? rowsSpeed(r, null)
+      : key === 'lr4' ? rowsSpeed(r, S.sims.lr3) : rowsPos(key.slice(3), r);
+  }
   async function runSims(tab) {
-    const token = S.R;
-    const alive = () => S.R === token && S.tab === tab;
+    const sheet = $('#main .sheet'), plots = $$('.plot', sheet);
+    // Расчёт таблиц доступен и при сбое загрузки библиотеки графиков.
+    const loading = window.Plotly ? null : SUITE.loadPlots().then(() => null, error => error);
     try {
-      if (tab === 'lr2') {
-        const r = await getSim('lr2'); if (!alive()) return;
-        drawLR2(r);
+      for (const key of SIMKEY[tab]) {
+        await getSim(key);
+        if (!sheet.isConnected) return;
       }
-      if (tab === 'lr3') { const r = await getSim('lr3'); if (!alive()) return; drawSpeed(r, null, 'lr3'); }
-      if (tab === 'lr4') { const r = await getSim('lr4'); if (!alive()) return; const a = await getSim('lr3'); if (!alive()) return; drawSpeed(r, a, 'lr4'); }
-      if (tab === 'lr5' || tab === 'lr6') {
-        for (const kind of ['pid', 'id']) { const r = await getSim(tab + kind); if (!alive()) return; drawPos(tab, kind, r); }
-      }
+      $$('[id^="s-sr_"]', sheet).forEach(el => {
+        const id = el.id.slice(2);
+        simTable(id, simRows(id));
+      });
     } catch (e) {
-      console.error(e);
-      $$('.plot-wait').forEach(p => p.innerHTML = '<span>Ошибка моделирования: ' + esc(e.message) + '</span>');
+      if (!sheet.isConnected) return;
+      $$('.plot-wait, [id^="s-sr_"] td', sheet).forEach(el => { el.textContent = 'Ошибка моделирования: ' + e.message; });
+      return;
     }
-  }
-  function drawLR2(r, opts, els) {
-    const R = S.R, s = r.sim; els = els || {};
-    CH.time(els.w || $('#p-lr2_w'), [{ x: s.t, y: s.W, name: 'Ωдв(t)' }], 't, с', 'Ωдв, рад/с', Object.assign({ shapes: [{ type: 'line', x0: 1, x1: 1, yref: 'paper', y0: 0, y1: 1 }], annotations: [{ x: 1, y: 0.06, yref: 'paper', xanchor: 'left', text: ' наброс Mc' }] }, opts));
-    CH.time(els.e || $('#p-lr2_e'), [{ x: s.t, y: s.e, name: 'Δu(t)' }], 't, с', 'Δu, В', opts);
-    if (!els.w) simTable('sr_lr2', rowsLR2(r));
-  }
-  function drawSpeed(r, ana, tab, opts, els) {
-    const R = S.R; els = els || {};
-    const ser = [{ x: r.a.t, y: r.a.W, name: tab === 'lr4' ? 'цифровой РС' : 'Ω(t)', shape: tab === 'lr4' ? 'linear' : 'linear' }];
-    if (ana) ser.push({ x: ana.a.t, y: ana.a.W, name: 'аналоговый РС (ЛР3)', dash: 'dash' });
-    const yf = r.info.yfinal;
-    CH.time(els.step || $('#p-' + tab + '_step'), ser, 't, с', 'Ω(t), рад/с', Object.assign({ shapes: [{ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: yf, y1: yf }] }, opts));
-    const ser2 = [{ x: r.b.t, y: r.b.W, name: tab === 'lr4' ? 'цифровой РС' : 'ΔΩ(t)' }];
-    if (ana) ser2.push({ x: ana.b.t, y: ana.b.W, name: 'аналоговый РС (ЛР3)', dash: 'dash' });
-    CH.time(els.dist || $('#p-' + tab + '_dist'), ser2, 't, с', 'Ω(t), рад/с', opts);
-    if (els.step) return;
-    simTable('sr_' + tab, rowsSpeed(r, ana));
-  }
-  function drawPos(tab, kind, r, opts, els) {
-    const P = S.P; els = els || {};
-    CH.time(els.step || $('#p-' + tab + '_step_' + kind), [{ x: r.s1.t, y: r.s1.alpha, name: 'α(t)' }], 't, с', 'α(t), рад', Object.assign({ shapes: [{ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 1, y1: 1 }] }, opts));
-    CH.time(els.err || $('#p-' + tab + '_err_' + kind), [{ x: r.s2.t, y: r.s2.ea, name: 'Δα(t)' }], 't, с', 'Δα, рад', opts);
-    CH.time(els.mc || $('#p-' + tab + '_mc_' + kind), [{ x: r.s3.t, y: r.s3.ea, name: 'Δαм(t)' }], 't, с', 'Δαм, рад', opts);
-    if (els.step) return;
-    simTable('sr_' + tab + '_' + kind, rowsPos(kind, r));
+    const error = await loading;
+    if (!sheet.isConnected) return;
+    if (error) {
+      plots.forEach(el => {
+        el.innerHTML = '<div class="plot-wait"><span>' + esc(error.message) + ' <button class="btn sm">Повторить</button></span></div>';
+        $('button', el).onclick = () => renderTab();
+      });
+      return;
+    }
+    for (const el of plots) {
+      if (!sheet.isConnected) return;
+      try { await drawById(el.id.slice(2), el); }
+      catch (e) { el.textContent = 'Не удалось построить график. ' + e.message; }
+    }
   }
 
   /* ---------------- код и файлы ---------------- */
@@ -1108,7 +1200,7 @@
     }).join('\n');
   }
   let codeSeq = 0;
-  const CODE = {};
+  let CODE = {};
   /* код MATLAB с комментариями или без — по настройке «Комментарии в коде MATLAB» */
   const mcode = (src, lang) => S.T.codeNoCm && (lang || 'matlab') === 'matlab' ? G.strip(src) : src;
   function codeBlock(src, name, lang) {
@@ -1283,8 +1375,10 @@
   function fallbackCopy(t, done) {
     const ta = document.createElement('textarea'); ta.value = t; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.top = '-1000px';
     document.body.appendChild(ta); ta.select();
-    try { document.execCommand('copy'); done(); } catch (e) { toast('Не удалось скопировать — выделите текст вручную'); }
+    let copied = false;
+    try { copied = document.execCommand('copy'); } catch (e) { /* буфер обмена недоступен */ }
     ta.remove();
+    if (copied) done(); else prompt('Не удалось скопировать автоматически. Нажмите Ctrl+C.', t);
   }
   function downloadBlob(name, blob) {
     if (window.SUITE && SUITE.save) return SUITE.save(name, blob);   // общий механизм (suite.js): сайт или артефакт claude.ai
@@ -1298,61 +1392,77 @@
   function addLabFiles(zip, tab, root) {
     for (const f of labFiles(tab)) zip.file(root + f.path, f.gen());
   }
+  // Один снимок данных и один комплект рисунков для всего экспорта.
+  function exportSession() {
+    const R = S.R, title = JSON.stringify(S.T);
+    return {
+      plots: {}, pictures: {},
+      check() {
+        if (S.R !== R || JSON.stringify(S.T) !== title) throw new Error('Параметры изменились. Запустите выгрузку ещё раз.');
+      }
+    };
+  }
   async function zipLab(tab, btn) {
-    const zip = new JSZip(), root = 'Variant_' + S.P.variant + '/';
-    addLabFiles(zip, tab, root);
-    zip.file(root + 'README.txt', G.readme(S.R));
-    btn && (btn.disabled = true);
-    const old = btn ? btn.innerHTML : '';
-    try { zip.file(root + tab.toUpperCase() + '/' + docxName([tab]), await buildDocxBlob([tab], t => { if (btn) btn.innerHTML = '<span class="spinner"></span>' + t; })); } catch (e) { console.error(e); }
-    if (btn) btn.innerHTML = old;
-    const blob = await zip.generateAsync({ type: 'blob' });
-    btn && (btn.disabled = false);
-    downloadBlob('Variant_' + S.P.variant + '_' + tab.toUpperCase() + '.zip', blob);
-    toast('Архив ' + tab.toUpperCase() + ' сформирован');
+    const old = btn.innerHTML, session = exportSession();
+    btn.disabled = true;
+    try {
+      const zip = new JSZip(), root = 'Variant_' + S.P.variant + '/';
+      addLabFiles(zip, tab, root);
+      zip.file(root + 'README.txt', G.readme({ ...S.R, labs: [tab] }));
+      const doc = await buildDocxBlob([tab], t => { btn.innerHTML = '<span class="spinner"></span>' + t; }, session);
+      zip.file(root + tab.toUpperCase() + '/' + docxName([tab]), doc);
+      const blob = await zip.generateAsync({ type: 'blob' });
+      session.check();
+      downloadBlob('Variant_' + S.P.variant + '_' + tab.toUpperCase() + '.zip', blob);
+      toast('Архив ' + tab.toUpperCase() + ' сформирован');
+    } catch (e) { toast('Ошибка экспорта: ' + e.message); }
+    finally { btn.disabled = false; btn.innerHTML = old; }
   }
   async function zipAll(btn) {
-    const R = S.R;
+    const R = S.R, session = exportSession();
     btn.disabled = true; const old = btn.innerHTML;
     const prog = t => { btn.innerHTML = '<span class="spinner"></span>' + t; };
     try {
       const zip = new JSZip(), root = 'Variant_' + S.P.variant + '/';
       const labs = labsOn();
-      for (const t of labs) addLabFiles(zip, t, root);
       zip.file(root + 'README.txt', G.readme(R));
-      const keys = ['lr2', 'lr3', 'lr4', 'lr5pid', 'lr5id', 'lr6pid', 'lr6id'];
-      for (let k = 0; k < keys.length; k++) { prog(' Моделирование ' + (k + 1) + '/' + keys.length); await getSim(keys[k]); await sleep(10); if (S.R !== R) throw new Error('Данные изменились во время экспорта'); }
-      prog(' Графики…');
-      const imgs = await renderAllPng(R);
-      for (const [name, data] of Object.entries(imgs)) zip.file(root + 'Report/img/' + name + '.png', data.split(',')[1], { base64: true });
-      prog(' Данные…');
-      for (const [name, csv] of Object.entries(allCsv())) zip.file(root + 'Report/data/' + name + '.csv', csv);
-      zip.file(root + 'Report/report.html', reportHtml(R, Object.keys(imgs)));
-      for (const t of labs) { prog(' Отчёт ' + t.toUpperCase() + '…'); zip.file(root + t.toUpperCase() + '/' + docxName([t]), await buildDocxBlob([t])); }
-      prog(' Единый отчёт…');
-      zip.file(root + 'Report/' + docxName(labs), await buildDocxBlob(labs));
-      prog(' Упаковка…');
+      for (const t of labs) {
+        addLabFiles(zip, t, root);
+        const doc = await buildDocxBlob([t], msg => prog(t.toUpperCase() + ' · ' + msg), session);
+        zip.file(root + t.toUpperCase() + '/' + docxName([t]), doc);
+      }
+      prog('Графики и данные…');
+      for (const [name, data] of Object.entries(session.plots)) zip.file(root + 'Report/img/' + name + '.png', data, { base64: true });
+      for (const [name, csv] of Object.entries(allCsv(labs))) zip.file(root + 'Report/data/' + name + '.csv', csv);
+      zip.file(root + 'Report/report.html', reportHtml(R, Object.keys(session.plots)));
+      prog('Единый отчёт…');
+      zip.file(root + 'Report/' + docxName(labs), await buildDocxBlob(labs, null, session));
+      prog('Упаковка…');
       const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } });
+      session.check();
       downloadBlob('Variant_' + S.P.variant + '_LR' + labs.map(x => x.slice(2)).join('-') + '.zip', blob);
       toast('Полный архив сформирован');
-    } catch (e) { console.error(e); toast('Ошибка экспорта: ' + e.message); }
-    btn.disabled = false; btn.innerHTML = old;
+    } catch (e) { toast('Ошибка экспорта: ' + e.message); }
+    finally { btn.disabled = false; btn.innerHTML = old; }
   }
-  /* ---------- отчёт Word ---------- */
-  const SIMKEY = { lr2: ['lr2'], lr3: ['lr3'], lr4: ['lr3', 'lr4'], lr5: ['lr5pid', 'lr5id'], lr6: ['lr6pid', 'lr6id'], lr1: [] };
-  function drawById(id, d, ex) {
+  /* ---------- графики на странице и в файлах ---------- */
+  function drawById(id, d, ex = {}) {
     const R = S.R, s = S.sims;
+    const target = y => ({ ...ex, shapes: [{ type: 'line', xref: 'paper', x0: 0, x1: 1, y0: y, y1: y }] });
     switch (id) {
-      case 'lr2_w': return CH.time(d, [{ x: s.lr2.sim.t, y: s.lr2.sim.W }], 't, с', 'Ωдв, рад/с', ex);
-      case 'lr2_e': return CH.time(d, [{ x: s.lr2.sim.t, y: s.lr2.sim.e }], 't, с', 'Δu, В', ex);
-      case 'lr3_bode': { const w = NC.logspace(-1, 4.3, 700); const bd = NC.bodeData(x => NC.freq(R.lr3.Wks, x), w); return CH.bode(d, [{ w, mag: bd.mag, ph: bd.ph }], R.lr3.mg3, ex); }
-      case 'lr3_step': return CH.time(d, [{ x: s.lr3.a.t, y: s.lr3.a.W }], 't, с', 'Ω(t), рад/с', ex);
-      case 'lr3_dist': return CH.time(d, [{ x: s.lr3.b.t, y: s.lr3.b.W }], 't, с', 'Ω(t), рад/с', ex);
+      case 'lr2_w': return CH.time(d, [{ x: s.lr2.sim.t, y: s.lr2.sim.W, name: 'Ωдв(t)' }], 't, с', 'Ωдв, рад/с', {
+        ...ex, shapes: [{ type: 'line', x0: 1, x1: 1, yref: 'paper', y0: 0, y1: 1 }],
+        annotations: [{ x: 1, y: 0.06, yref: 'paper', xanchor: 'left', text: ' наброс Mc' }]
+      });
+      case 'lr2_e': return CH.time(d, [{ x: s.lr2.sim.t, y: s.lr2.sim.e, name: 'Δu(t)' }], 't, с', 'Δu, В', ex);
+      case 'lr3_bode': { const w = NC.logspace(-1, 4.3, 700); const bd = NC.bodeData(x => NC.freq(R.lr3.Wks, x), w); return CH.bode(d, [{ w, mag: bd.mag, ph: bd.ph, name: 'Wкс(jω)' }], R.lr3.mg3, ex); }
+      case 'lr3_step': return CH.time(d, [{ x: s.lr3.a.t, y: s.lr3.a.W, name: 'Ω(t)' }], 't, с', 'Ω(t), рад/с', target(s.lr3.info.yfinal));
+      case 'lr3_dist': return CH.time(d, [{ x: s.lr3.b.t, y: s.lr3.b.W, name: 'ΔΩ(t)' }], 't, с', 'Ω(t), рад/с', ex);
       case 'lr4_reg': { const ss = R.lr4.ss4; let x = ss.A.map(() => 0); const tt = [], yy = []; const N = Math.min(80, Math.round(0.05 / S.P.T0)); for (let k = 0; k <= N; k++) { let y = ss.D[0][0]; ss.C[0].forEach((c, j) => y += c * x[j]); tt.push(k * S.P.T0); yy.push(y); x = ss.A.map((r, i) => r.reduce((q, a, j) => q + a * x[j], 0) + ss.B[i][0]); } return CH.stem(d, tt, yy, 't = kT0, с', 'uрс(kT0)', ex); }
-      case 'lr4_bode': { const w = NC.logspace(-1, 4.6, 700); const bd = NC.bodeData(R.lr4.Wol4, w); return CH.bode(d, [{ w, mag: bd.mag, ph: bd.ph }], R.lr4.mg4, Object.assign({ xl: 'ωυ, с⁻¹' }, ex)); }
+      case 'lr4_bode': { const w = NC.logspace(-1, 4.6, 700); const bd = NC.bodeData(R.lr4.Wol4, w); return CH.bode(d, [{ w, mag: bd.mag, ph: bd.ph, name: 'Wкс(jωυ)' }], R.lr4.mg4, Object.assign({ xl: 'ωυ, с⁻¹' }, ex)); }
       case 'lr4_nyq': { const wn = NC.logspace(0, 5, 1500); const nb = NC.bodeData(R.lr4.Wol4, wn); return CH.nyquist(d, nb.re, nb.im, ex); }
-      case 'lr4_step': return CH.time(d, [{ x: s.lr4.a.t, y: s.lr4.a.W, name: 'цифровой РС' }, { x: s.lr3.a.t, y: s.lr3.a.W, name: 'аналоговый РС', dash: 'dash' }], 't, с', 'Ω(t), рад/с', ex);
-      case 'lr4_dist': return CH.time(d, [{ x: s.lr4.b.t, y: s.lr4.b.W, name: 'цифровой РС' }, { x: s.lr3.b.t, y: s.lr3.b.W, name: 'аналоговый РС', dash: 'dash' }], 't, с', 'Ω(t), рад/с', ex);
+      case 'lr4_step': return CH.time(d, [{ x: s.lr4.a.t, y: s.lr4.a.W, name: 'цифровой РС' }, { x: s.lr3.a.t, y: s.lr3.a.W, name: 'аналоговый РС (ЛР3)', dash: 'dash' }], 't, с', 'Ω(t), рад/с', target(s.lr4.info.yfinal));
+      case 'lr4_dist': return CH.time(d, [{ x: s.lr4.b.t, y: s.lr4.b.W, name: 'цифровой РС' }, { x: s.lr3.b.t, y: s.lr3.b.W, name: 'аналоговый РС (ЛР3)', dash: 'dash' }], 't, с', 'Ω(t), рад/с', ex);
       case 'lr5_zh': return drawForbidden(d, ex);
       case 'lr5_bode_pid': return drawRegBode('pid', d, ex);
       case 'lr5_bode_id': return drawRegBode('id', d, ex);
@@ -1360,13 +1470,14 @@
     const m = id.match(/^(lr[56])_(step|err|mc)_(pid|id)$/);
     if (m) {
       const r = s[m[1] + m[3]];
-      if (m[2] === 'step') return CH.time(d, [{ x: r.s1.t, y: r.s1.alpha }], 't, с', 'α(t), рад', ex);
-      if (m[2] === 'err') return CH.time(d, [{ x: r.s2.t, y: r.s2.ea }], 't, с', 'Δα, рад', ex);
-      return CH.time(d, [{ x: r.s3.t, y: r.s3.ea }], 't, с', 'Δαм, рад', ex);
+      if (m[2] === 'step') return CH.time(d, [{ x: r.s1.t, y: r.s1.alpha, name: 'α(t)' }], 't, с', 'α(t), рад', target(1));
+      if (m[2] === 'err') return CH.time(d, [{ x: r.s2.t, y: r.s2.ea, name: 'Δα(t)' }], 't, с', 'Δα, рад', ex);
+      return CH.time(d, [{ x: r.s3.t, y: r.s3.ea, name: 'Δαм(t)' }], 't, с', 'Δαм, рад', ex);
     }
   }
   const PNG_H = { lr3_bode: 520, lr4_bode: 520, lr4_nyq: 520, lr5_zh: 440, lr5_bode_pid: 550, lr5_bode_id: 550 };
   async function plotPng(id) {
+    if (!window.Plotly) await SUITE.loadPlots();
     const host = document.createElement('div'); host.style.cssText = 'position:fixed;left:-12000px;top:0;width:900px;';
     document.body.appendChild(host);
     const h = PNG_H[id] || 380;
@@ -1473,7 +1584,6 @@
     }
     return 'соответствующий скрипт MATLAB';
   }
-  function t2(id) { const m = id.match(/lr(\d)/); return m ? 'lr' + m[1] : 'lr1'; }
   function omml(src, inline, size) {
     const h = katex.renderToString(texify(src), { displayMode: !inline, output: 'mathml', throwOnError: false, strict: 'ignore' });
     const a = h.indexOf('<math'), b = h.lastIndexOf('</math>');
@@ -1482,28 +1592,37 @@
   }
   const TEXCELL = c => { c = String(c === undefined || c === null ? '' : c); return /[_^{\\]/.test(c) && !/</.test(c); };
   const cellTex = c => String(c).replace(/Ω/g, '\\Omega').replace(/ε/g, '\\varepsilon').replace(/η/g, '\\eta').replace(/Δα/g, '\\Delta\\alpha').replace(/α/g, '\\alpha');
-  async function buildDocxBlob(tabs, prog) {
-    for (const t of tabs) for (const k of SIMKEY[t]) { prog && prog('Моделирование…'); await getSim(k); await sleep(5); }
-    const png = {};
+  async function buildDocxBlob(tabs, prog, session = exportSession()) {
+    session.check();
+    for (const key of new Set(tabs.flatMap(t => SIMKEY[t]))) {
+      if (S.sims[key]) continue;
+      prog && prog('Моделирование…');
+      await getSim(key); await sleep(5);
+      session.check();
+    }
+    const png = session.pictures;
     const ids = [];
     for (const t of tabs) for (const it of S.R['L' + t.slice(2)].items) if (it.k === 'plot' || it.k === 'diagram') ids.push(it);
     for (let k = 0; k < ids.length; k++) {
-      prog && prog('Рисунки ' + (k + 1) + '/' + ids.length);
       const it = ids[k];
+      if (png[it.id]) continue;
+      prog && prog('Рисунки ' + (k + 1) + '/' + ids.length);
       const im = it.k === 'diagram' ? await svgPng(it.id) : await plotPng(it.id);
-      png[it.id] = im && S.T.watermark ? await watermark(im, [it.k === 'diagram' ? 'Замените схемой из MATLAB Simulink' : 'Замените рисунком из MATLAB', 'Что вставить: ' + it.title + '.', 'Откуда: ' + figSource(it.id)]) : im;
+      if (!im) throw new Error('Не удалось подготовить рисунок ' + it.id);
+      if (it.k === 'plot') session.plots[it.id] = im.data;
+      png[it.id] = S.T.watermark ? await watermark(im, [it.k === 'diagram' ? 'Замените схемой из MATLAB Simulink' : 'Замените рисунком из MATLAB', 'Что вставить: ' + it.title + '.', 'Откуда: ' + figSource(it.id)]) : im;
+      session.check();
     }
     prog && prog('Сборка документа…');
-    const simRows = id => {
-      const sk = { sr_lr2: 'lr2', sr_lr3: 'lr3', sr_lr4: 'lr4', sr_lr5_pid: 'lr5pid', sr_lr5_id: 'lr5id', sr_lr6_pid: 'lr6pid', sr_lr6_id: 'lr6id' }[id];
-      const r = S.sims[sk]; if (!r) return null;
-      return sk === 'lr2' ? rowsLR2(r) : sk === 'lr3' ? rowsSpeed(r, null) : sk === 'lr4' ? rowsSpeed(r, S.sims.lr3) : rowsPos(sk.slice(3), r);
-    };
     const meas = document.createElement('div'); meas.style.cssText = 'position:absolute;left:-20000px;top:0;visibility:hidden;white-space:nowrap;font-size:18.67px';
     document.body.appendChild(meas);
     const measure = t => { meas.innerHTML = katex.renderToString(texify(t), { displayMode: true, throwOnError: false, strict: 'ignore' }); const k = meas.querySelector('.katex'); return k ? k.getBoundingClientRect().width : 0; };
     const ctx = { S, L, omml, png, simRows, simLines: true, isTexCell: TEXCELL, cellTex, labFiles, mcode, measure };
-    try { return await REPORT.build(ctx, tabs, S.T, { explain: S.T.explain, listings: S.T.listings, readable: S.T.readable, codePlain: S.T.codePlain, eqNum: !!S.T.eqNum, line1: !!S.T.line1 }); } finally { meas.remove(); }
+    try {
+      const blob = await REPORT.build(ctx, tabs, S.T, { explain: S.T.explain, listings: S.T.listings, readable: S.T.readable, codePlain: S.T.codePlain, eqNum: !!S.T.eqNum, line1: !!S.T.line1 });
+      session.check();
+      return blob;
+    } finally { meas.remove(); }
   }
   function docxName(tabs) { return 'Otchet_' + (tabs.length > 1 ? 'LR' + tabs.map(x => x.slice(2)).join('-') : tabs[0].toUpperCase()) + '_var' + S.P.variant + '.docx'; }
   async function makeDocx(tabs, btn) {
@@ -1512,52 +1631,23 @@
       const blob = await buildDocxBlob(tabs, t => { btn.innerHTML = '<span class="spinner"></span>' + t; });
       downloadBlob(docxName(tabs), blob);
       toast('Отчёт ' + docxName(tabs) + ' сформирован');
-    } catch (e) { console.error(e); toast('Ошибка формирования отчёта: ' + e.message); }
+    } catch (e) { toast('Ошибка формирования отчёта: ' + e.message); }
     btn.disabled = false; btn.innerHTML = old;
   }
   window.__docxTest = tabs => buildDocxBlob(tabs).then(b => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result.split(',')[1]); f.readAsDataURL(b); }));
-  async function renderAllPng(R) {
-    const host = document.createElement('div'); host.style.cssText = 'position:fixed;left:-12000px;top:0;width:900px;';
-    document.body.appendChild(host);
-    const out = {};
-    const mk = () => { const d = document.createElement('div'); d.style.width = '900px'; host.appendChild(d); return d; };
-    const snap = async (name, fn, h) => { const d = mk(); await fn(d); out[name] = await Plotly.toImage(d, { format: 'png', width: 900, height: h || 420, scale: 1.5 }); Plotly.purge(d); d.remove(); };
-    const ex = { export: true };
-    const s = S.sims;
-    await snap('lr2_w', d => drawLR2(s.lr2, ex, { w: d, e: mk() }));
-    await snap('lr2_e', d => CH.time(d, [{ x: s.lr2.sim.t, y: s.lr2.sim.e }], 't, с', 'Δu, В', ex));
-    await snap('lr3_bode', d => { const w = NC.logspace(-1, 4.3, 700); const bd = NC.bodeData(x => NC.freq(R.lr3.Wks, x), w); return CH.bode(d, [{ w, mag: bd.mag, ph: bd.ph }], R.lr3.mg3, ex); }, 520);
-    await snap('lr3_step', d => CH.time(d, [{ x: s.lr3.a.t, y: s.lr3.a.W }], 't, с', 'Ω(t), рад/с', ex));
-    await snap('lr3_dist', d => CH.time(d, [{ x: s.lr3.b.t, y: s.lr3.b.W }], 't, с', 'Ω(t), рад/с', ex));
-    await snap('lr4_reg', d => { const ss = R.lr4.ss4; let x = ss.A.map(() => 0); const tt = [], yy = []; const N = Math.min(80, Math.round(0.05 / S.P.T0)); for (let k = 0; k <= N; k++) { let y = ss.D[0][0]; ss.C[0].forEach((c, j) => y += c * x[j]); tt.push(k * S.P.T0); yy.push(y); x = ss.A.map((r, i) => r.reduce((q, a, j) => q + a * x[j], 0) + ss.B[i][0]); } return CH.stem(d, tt, yy, 't = kT0, с', 'uрс(kT0)', ex); });
-    await snap('lr4_bode', d => { const w = NC.logspace(-1, 4.6, 700); const bd = NC.bodeData(R.lr4.Wol4, w); return CH.bode(d, [{ w, mag: bd.mag, ph: bd.ph }], R.lr4.mg4, Object.assign({ xl: 'ωυ, с⁻¹' }, ex)); }, 520);
-    await snap('lr4_nyq', d => { const wn = NC.logspace(0, 5, 1500); const nb = NC.bodeData(R.lr4.Wol4, wn); return CH.nyquist(d, nb.re, nb.im, ex); }, 520);
-    await snap('lr4_step', d => CH.time(d, [{ x: s.lr4.a.t, y: s.lr4.a.W, name: 'цифровой РС' }, { x: s.lr3.a.t, y: s.lr3.a.W, name: 'аналоговый РС', dash: 'dash' }], 't, с', 'Ω(t), рад/с', ex));
-    await snap('lr4_dist', d => CH.time(d, [{ x: s.lr4.b.t, y: s.lr4.b.W, name: 'цифровой РС' }, { x: s.lr3.b.t, y: s.lr3.b.W, name: 'аналоговый РС', dash: 'dash' }], 't, с', 'Ω(t), рад/с', ex));
-    await snap('lr5_zh', d => drawForbidden(d, ex));
-    await snap('lr5_bode_pid', d => drawRegBode('pid', d, ex), PNG_H.lr5_bode_pid);
-    await snap('lr5_bode_id', d => drawRegBode('id', d, ex), PNG_H.lr5_bode_id);
-    for (const t of ['lr5', 'lr6']) for (const kind of ['pid', 'id']) {
-      const r = s[t + kind];
-      await snap(t + '_step_' + kind, d => CH.time(d, [{ x: r.s1.t, y: r.s1.alpha }], 't, с', 'α(t), рад', ex));
-      await snap(t + '_err_' + kind, d => CH.time(d, [{ x: r.s2.t, y: r.s2.ea }], 't, с', 'Δα, рад', ex));
-      await snap(t + '_mc_' + kind, d => CH.time(d, [{ x: r.s3.t, y: r.s3.ea }], 't, с', 'Δαм, рад', ex));
-    }
-    host.remove();
-    return out;
-  }
   function csvOf(cols) {
     const keys = Object.keys(cols); const n = cols[keys[0]].length;
     let s = keys.join(';') + '\n';
     for (let i = 0; i < n; i++) s += keys.map(k => (+cols[k][i]).toPrecision(8)).join(';') + '\n';
     return s;
   }
-  function allCsv() {
+  function allCsv(labs) {
     const s = S.sims, o = {};
     if (s.lr2) o.lr2_W_e = csvOf({ t: s.lr2.sim.t, Omega: s.lr2.sim.W, du: s.lr2.sim.e });
-    if (s.lr3) { o.lr3_step = csvOf({ t: s.lr3.a.t, Omega: s.lr3.a.W }); o.lr3_load = csvOf({ t: s.lr3.b.t, Omega: s.lr3.b.W }); }
-    if (s.lr4) { o.lr4_step = csvOf({ t: s.lr4.a.t, Omega: s.lr4.a.W }); o.lr4_load = csvOf({ t: s.lr4.b.t, Omega: s.lr4.b.W }); }
-    for (const k of ['lr5pid', 'lr5id', 'lr6pid', 'lr6id']) if (s[k]) {
+    // В ЛР4 для сравнения нужен расчёт ЛР3, но файлы ЛР3 в её комплект не входят.
+    if (s.lr3 && labs.includes('lr3')) { o.lr3_step = csvOf({ t: s.lr3.a.t, Omega: s.lr3.a.W }); o.lr3_load = csvOf({ t: s.lr3.b.t, Omega: s.lr3.b.W }); }
+    if (s.lr4 && labs.includes('lr4')) { o.lr4_step = csvOf({ t: s.lr4.a.t, Omega: s.lr4.a.W }); o.lr4_load = csvOf({ t: s.lr4.b.t, Omega: s.lr4.b.W }); }
+    for (const k of ['lr5pid', 'lr5id', 'lr6pid', 'lr6id']) if (s[k] && labs.includes(k.slice(0, 3))) {
       o[k + '_step'] = csvOf({ t: s[k].s1.t, alpha: s[k].s1.alpha });
       o[k + '_error'] = csvOf({ t: s[k].s2.t, dalpha: s[k].s2.ea });
       o[k + '_load'] = csvOf({ t: s[k].s3.t, dalpha_m: s[k].s3.ea });
@@ -1573,32 +1663,26 @@
         if (it.k === 'plot') { fig++; h += imgs.includes(it.id) ? `<figure><img src="img/${it.id}.png" alt=""><figcaption>Рис. ${no}.${fig}. ${esc(it.title)}</figcaption></figure>` : ''; }
         else if (it.k === 'diagram') h += `<figure class="dg">${diagramSvg(it.id)}<figcaption>${esc(it.title)}</figcaption></figure>`;
         else if (it.k === 'simres') {
-          const sk = { sr_lr2: 'lr2', sr_lr3: 'lr3', sr_lr4: 'lr4', sr_lr5_pid: 'lr5pid', sr_lr5_id: 'lr5id', sr_lr6_pid: 'lr6pid', sr_lr6_id: 'lr6id' }[it.id];
-          const r = S.sims[sk];
-          if (r) {
-            const rows = sk === 'lr2' ? rowsLR2(r) : sk === 'lr3' ? rowsSpeed(r, null) : sk === 'lr4' ? rowsSpeed(r, S.sims.lr3) : rowsPos(sk.slice(3), r);
-            h += simTableHtml(it.title, rows);
-          }
+          const rows = simRows(it.id);
+          if (rows) h += simTableHtml(it.title, rows);
         }
-        else h += renderItems([it], tab);
+        else h += renderItems([it], tab, true);
       }
       const programs = MATLIST.entries(tab, S.T.listings, { S, mcode, labFiles });
       if (programs.length) h += '<h2>Программы MATLAB</h2>';
       for (const program of programs) h += `<h3>${esc(program.title)}</h3><pre>${esc(program.code)}</pre>`;
       parts.push(h + '</section>');
     }
-    return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Вариант ${S.P.variant} — ЛР 1–6</title>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+    return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Вариант ${S.P.variant} — ЛР ${labsName(labsOn())}</title>
 <style>body{font:15px/1.5 "IBM Plex Sans","Segoe UI",Arial,sans-serif;color:#1a222b;max-width:1000px;margin:0 auto;padding:24px}
 h1{font-size:22px;border-bottom:2px solid #1a222b;padding-bottom:6px;margin-top:48px}h2{font-size:17px;margin-top:26px}
 table{border-collapse:collapse;margin:10px 0;font-size:13px}td,th{border:1px solid #aab4bf;padding:4px 8px;text-align:left}caption{text-align:left;font-weight:600;padding:4px 0}
-.eq,.tex{overflow-x:auto}.katex-display{text-align:left;margin:4px 0}.katex-display>.katex{text-align:left}
+math{font-size:1.15em}math[display="block"]{margin:8px 0;text-align:left;min-width:max-content}figure svg{width:100%;height:auto}.tbl,.check .body{overflow-x:auto}
 .check{padding:6px 10px;border:1px solid #9cc7ab;background:#eef8f1;margin:6px 0}.check.bad{border-color:#e0a49d;background:#fbeceb}.mark{font-weight:700;margin-right:8px}
 .note{padding:6px 10px;border-left:3px solid #0a5aa8;background:#eef4fb;margin:8px 0}.note.warn{border-color:#9a6512;background:#fbf4e6}.note.bad{border-color:#b8352a;background:#fbeceb}
 figure{margin:14px 0}figure img{max-width:100%;border:1px solid #ccd4dd}figcaption{font-size:13px;color:#5a6776}
 pre{background:#f4f6f8;padding:10px;overflow:auto;font-size:12px}.code-head{font-family:monospace;font-size:12px;background:#e9edf1;padding:4px 8px}.acts,button,.approx{display:none!important}
-svg.ssdm .wire{fill:none;stroke:#1a222b;stroke-width:1.2}svg.ssdm .arrowhead{fill:#1a222b}svg.ssdm .blk{fill:#fff;stroke:#1a222b;stroke-width:1.2}svg.ssdm .blk.acc{fill:#dce9f7;stroke:#0a5aa8}svg.ssdm .blk.dsh{stroke-dasharray:5 3;fill:#f2f5f8}
-svg.ssdm .bt{font:12px monospace;fill:#1a222b}svg.ssdm .frac{stroke:#1a222b}svg.ssdm .cap{font:10.5px sans-serif;fill:#5a6776}svg.ssdm .sum{fill:#fff;stroke:#1a222b}svg.ssdm .sumx{stroke:#1a222b;stroke-width:.8}svg.ssdm .sg{font:600 12px monospace;fill:#1a222b}svg.ssdm .lbl{font:italic 12.5px sans-serif;fill:#c9531a}svg.ssdm .dot{fill:#1a222b}
+${SVG_STYLE.slice(7, -8)}
 .calc{border:1.5px dashed #a9b4c0;background:#f3f5f8;padding:6px 12px;margin:8px 0;border-radius:6px}.calc-math{overflow-x:auto}.calc-tools{display:none}.calc-desc{font-size:13px;color:#5a6776;border-top:1px dashed #ccd4dd;padding-top:4px}.dg{overflow-x:auto}.pill{font-weight:600}.pill.ok{color:#2b7a4b}.pill.bad{color:#b8352a}
 @media print{h1{page-break-before:always}section:first-child h1{page-break-before:avoid}pre{max-height:none}}</style></head><body>
 <p><b>Вариант ${S.P.variant}</b> · J<sub>н</sub> = ${S.P.Jn} кг·м², M<sub>c</sub> = ${S.P.Mc} Н·м, Ω<sub>max</sub> = ${S.P.W} град/с, ε<sub>max</sub> = ${S.P.E} град/с², M = ${S.P.M}, η = ${S.P.eta}, Δα<sub>Ω</sub> = ${S.P.dAW}′, Δα<sub>ε</sub> = ${S.P.dAE}′, α<sub>max</sub> = ${S.P.alphaMax}°</p>
@@ -1634,6 +1718,14 @@ ${parts.join('\n')}</body></html>`;
     window.addEventListener('resize', setTopH); setTopH();
     load(); loadT();
     const au = getAuto();
+    // Ссылка из адресной строки может изменить только hash уже открытой утилиты.
+    window.addEventListener('hashchange', () => {
+      if (!/^#v\d+(?:-(?:lr\d|data))?(?:&s=[\w-]+)?$/.test(location.hash)) return;
+      clearTimeout(autoTimer); autoTimer = null; S.shared = false;
+      load(); S.skipAuto = true; recompute();
+      if (S.shared) toast('Открыт расчёт по ссылке');
+      window.scrollTo({ top: 0 });
+    });
     if (S.shared) { S.skipAuto = true; recompute(); toast('Открыт расчёт по ссылке'); }
     else if (au && au.P && !/^#v\d/.test(location.hash || '')) {   // ссылка с вариантом открывается сразу, без вопроса об автосохранении
       // начинаем с чистого состояния и предлагаем вернуться к автосохранению
