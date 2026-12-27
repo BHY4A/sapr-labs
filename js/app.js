@@ -1724,7 +1724,8 @@ ${parts.join('\n')}</body></html>`;
     // Ссылка из адресной строки может изменить только hash уже открытой утилиты.
     window.addEventListener('hashchange', () => {
       if (!/^#v\d+(?:-(?:lr\d|data))?(?:&s=[\w-]+)?$/.test(location.hash)) return;
-      clearTimeout(autoTimer); autoTimer = null; S.shared = false;
+      if (autoTimer !== null) autoSave(true);
+      S.shared = false;
       load(); S.skipAuto = true; recompute();
       if (S.shared) toast('Открыт расчёт по ссылке');
       window.scrollTo({ top: 0 });
