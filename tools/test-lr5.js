@@ -68,6 +68,20 @@ for (const { no } of D.variants) {
   const P = L.fromVariant(no), R = L.compute(P);
   const { KW, Ke, Ta, Tb, T1zh1, wM, zone: z, ap1, ap2, Wrp2x, Wrp1x } = R.lr5;
   const msg = 'Вариант ' + no;
+  const expected = R.lr1.Tm >= 4 * R.lr1.Te ? ['lr1', 'lr2', 'lr3', 'lr5', 'lr6'] : ['lr1', 'lr2', 'lr4', 'lr6'];
+  assert.deepEqual(R.labsCase, expected, msg);
+  assert.deepEqual(R.labs, expected, msg);
+  const files = G.readme(R);
+  assert.ok(files.includes('ЛАБОРАТОРНЫЕ РАБОТЫ ' + expected.map(id => id.slice(2)).join(', ') + '.'), msg);
+  assert.deepEqual([...new Set(Array.from(files.matchAll(/^  (LR\d)\//gm), m => m[1].toLowerCase()))], expected, msg);
+  for (const file of ['lr6_raschet.m', 'lr6_model_pid.m', 'lr6_model_id.m', 'Otchet_LR6_var' + no + '.docx']) {
+    assert.ok(files.includes('LR6/' + file), msg);
+  }
+  if (!expected.includes('lr4')) {
+    const speed = list => list.items.find(it => it.k === 'tex' && it.t.startsWith('W_{рс}(z)='));
+    assert.ok(speed(R.L6), msg);
+    assert.equal(speed(R.L6).t, speed(R.L4).t, msg);
+  }
   close(z.wk, P.E / P.W, msg);
   close(z.Lk, db(P.W ** 2 * 60 / (P.E * Math.max(P.dAE, P.dAW))), msg);
   close(z.wx, Ke / KW, msg);
@@ -185,6 +199,11 @@ assert.ok(flat.L5.items.some(x => x.kind === 'warn' && x.t.includes('нет сп
 const same = calc(1, { dAW: 35 }).lr5.zone;
 close(same.wx, same.wk, 'Равные допуски');
 const v9 = calc(9, {});
+for (const no of [1, 26]) {
+  const all = calc(no, { allLabs: true });
+  assert.deepEqual(all.labsCase, calc(no, {}).labs);
+  assert.deepEqual(all.labs, ['lr1', 'lr2', 'lr3', 'lr4', 'lr5', 'lr6']);
+}
 close(v9.lr5.T1zh1, 24/35, 'Подбор времени');
 const forced = calc(9, { T1zh: 2 });
 assert.ok(forced.lr5.zone.gap1 < -6 && forced.L5.items.some(x => x.kind === 'warn'));
