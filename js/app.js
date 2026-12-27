@@ -44,12 +44,15 @@
     if (S.skipAuto) { S.skipAuto = false; return; }
     clearTimeout(autoTimer);
     const run = () => {
+      autoTimer = null;
       if (!S.P || !S.T) return;
       try { localStorage.setItem('ep-autosave', JSON.stringify({ name: 'Автосохранение', at: Date.now(), mo: S.R && S.R.lr1 ? S.R.lr1.mo.type : '', tab: S.tab, P: S.P, T: S.T })); } catch (e) { return; }
       const row = $('#slot-auto'); if (row) row.outerHTML = autoRowHtml(), bindAuto();
     };
     if (now) run(); else autoTimer = setTimeout(run, 1200);
   }
+  // При быстром переходе к другой утилите записываем только ожидающие изменения.
+  window.addEventListener('pagehide', () => { if (autoTimer !== null) autoSave(true); });
   function load() {
     let st = null;
     try { st = JSON.parse(localStorage.getItem('ep-lr-state') || 'null'); } catch (e) { st = null; }
